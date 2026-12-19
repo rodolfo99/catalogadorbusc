@@ -4,6 +4,33 @@ Aplicación didáctica en español con 32 libros ficticios, 22 lectores simulado
 
 ![Inicio de Lúmina](guia/inicio.jpg)
 
+## Iniciar y detener Lúmina
+
+Ejecuta los comandos desde la carpeta que contiene `compose.yaml`. En Windows usa Docker Desktop con contenedores Linux. En PowerShell y en el símbolo del sistema puedes usar los comandos de la misma columna.
+
+| Acción | Ubuntu | Windows |
+| --- | --- | --- |
+| Iniciar con CPU | `bash iniciar.sh` | `.\iniciar.bat` |
+| Iniciar con la GPU AMD | `bash iniciar.sh amd` | `.\iniciar.bat amd` |
+| Iniciar con NVIDIA | `bash iniciar.sh nvidia` | `.\iniciar.bat nvidia` |
+| Comprobar la configuración de CPU | `bash iniciar.sh cpu --validar` | `.\iniciar.bat cpu --validar` |
+| Detener todos los servicios de Lúmina | `bash detener.sh` | `.\detener.bat` |
+
+Los scripts de parada usan [`docker compose stop`](https://docs.docker.com/reference/cli/docker/compose/stop/) para este proyecto. Conservan los contenedores, las listas, los préstamos y los modelos. No necesitas indicar la GPU para detener Lúmina. En Windows, `.\detener.bat` también cierra la instancia de Ollama que abrió Lúmina en modo AMD. Para volver a usar la aplicación, repite el comando de arranque elegido.
+
+**El modo `amd` exige la GPU AMD.** Antes de iniciar la web se genera un vector de prueba y se verifica el uso de la GPU. Si la comprobación falla, el comando devuelve un error. El modo de CPU se elige con `cpu` o ejecutando el script sin argumentos. La GPU acelera la generación de vectores. Spring y PostgreSQL calculan las demás puntuaciones.
+
+### Dónde se ejecuta Ollama
+
+Ollama se ejecuta en el mismo equipo, en el puerto `11435` de forma predeterminada. No necesitas un servidor externo para las consultas. La primera ejecución requiere Internet para descargar las imágenes, las dependencias y el modelo.
+
+- **Ubuntu en todos los modos y Windows con CPU o NVIDIA** usan el contenedor de Ollama. Docker descarga su imagen si hace falta. El modelo se guarda en el volumen `modelos`. La opción NVIDIA en Windows requiere [Docker Desktop con WSL 2 y una GPU compatible](https://docs.docker.com/desktop/features/gpu/).
+- **Windows con AMD** usa [Ollama para Windows](https://ollama.com/download/windows) con controladores Radeon que admitan Vulkan o ROCm. Instálalo una vez si falta y abre otra terminal. El script no instala programas ni controladores. Angular, Spring y PostgreSQL siguen en Docker Desktop. Usa Compose v2.26 o posterior para esta variante.
+
+En Windows, `.\iniciar.bat amd` ejecuta `amd-windows.ps1`. Inicia un proceso local de Ollama en `127.0.0.1:11435` y comprueba que el modelo use memoria de GPU, que el registro identifique una GPU AMD y que el contenedor de Spring llegue al mismo modelo mediante [host.docker.internal](https://docs.docker.com/desktop/features/networking/networking-how-tos/). Si hay varias marcas de GPU y el registro es ambiguo, selecciona el índice Vulkan de la Radeon con `GGML_VK_VISIBLE_DEVICES` según la [guía de Ollama para Windows](https://docs.ollama.com/windows). No hay que abrir el puerto a la red local.
+
+Esta instancia guarda su modelo en `%LOCALAPPDATA%\Lumina\modelos`, separado del volumen Docker. La primera vez puede descargar otra copia. El registro está en `%LOCALAPPDATA%\Lumina\ollama-amd.log`. Al detenerla o cambiar a otro modo, el script comprueba el identificador, la hora de inicio y la ruta del proceso. El Ollama habitual del puerto `11434` permanece independiente.
+
 ## Arranque en Ubuntu con solo CPU
 
 Necesitas Docker con el complemento Compose v2, conexión a Internet para la primera compilación y espacio para las imágenes y el modelo. Entra en la carpeta descomprimida que contiene `compose.yaml` y ejecuta este comando.
@@ -41,29 +68,35 @@ Para probar la GPU en Ubuntu con Docker Engine local, ejecuta desde la misma car
 bash iniciar.sh amd
 ~~~
 
-El script comprueba los dispositivos de Linux antes de elegir la configuración de Ollama. Si encuentra un nodo `/dev/dri/renderD*` y `/dev/kfd`, selecciona la imagen ROCm. Si solo encuentra el nodo de renderizado, intenta usar Vulkan. Si falta ese nodo, avisa y elige CPU. Detectar los dispositivos no garantiza que el controlador cargue el modelo en la GPU.
+El script busca el identificador PCI de AMD (`0x1002`) en Linux. Comparte con el contenedor el primer nodo de renderizado de AMD que encuentra. Con `/dev/kfd` selecciona ROCm. En su ausencia prueba Vulkan con la misma GPU. Si falta una Radeon o el modelo solo se carga en CPU, el comando termina con error. La prueba se realiza incluso si los vectores ya existen en PostgreSQL.
 
 Para el Ryzen AI Max+ 395 con Radeon 8060S (gfx1151), la [guía de GPU de Ollama](https://docs.ollama.com/gpu) indica los requisitos de ROCm en Linux. El script no instala controladores ni modifica permisos del equipo. Si falla la aceleración o prefieres usar el procesador, vuelve a ejecutar `bash iniciar.sh cpu`.
 
 | Comando | Configuración para Ollama |
 | --- | --- |
 | `bash iniciar.sh cpu` | Solo CPU, opción predeterminada |
-| `bash iniciar.sh amd` | Selección según los dispositivos de Linux |
+| `bash iniciar.sh amd` | GPU AMD con comprobación del modelo |
 | `bash iniciar.sh rocm` | Imagen de ROCm con /dev/kfd y /dev/dri |
 | `bash iniciar.sh vulkan` | Imagen estándar con Vulkan y /dev/dri |
 | `bash iniciar.sh nvidia` | Una GPU NVIDIA, por ejemplo una RTX 3090 con NVIDIA Container Toolkit |
 
-El modo ROCm equivale a `docker compose -f compose.yaml -f compose.amd.yaml up -d --build`. Puedes verificar la configuración sin iniciar contenedores agregando `--validar` al comando elegido, por ejemplo `bash iniciar.sh cpu --validar`.
+Los modos manuales `rocm` y `vulkan` están disponibles en ambos scripts para motores Docker de Linux con acceso a los dispositivos indicados. Para exigir una comprobación de la Radeon usa `amd`. El modo manual ROCm equivale a `docker compose -f compose.yaml -f compose.amd.yaml up -d --build`. Puedes verificar la configuración sin iniciar contenedores agregando `--validar` al comando elegido, por ejemplo `bash iniciar.sh amd --validar` o `.\iniciar.bat amd --validar`. Esta operación solo valida la configuración de Compose. Para comprobar el hardware hace falta ejecutar el comando sin `--validar`.
 
 ## Comprobar dónde se ejecuta el modelo
 
-Cuando **Cómo se recomienda** indique **listo**, busca **machine learning** y pulsa **Por significado**. Enseguida ejecuta esta orden.
+Cuando **Cómo se recomienda** indique **listo**, busca **machine learning** y pulsa **Por significado**. Si usas Ollama dentro de Docker, ejecuta enseguida esta orden.
 
 ~~~bash
 docker compose exec -T -e OLLAMA_HOST=127.0.0.1:11435 ollama ollama ps
 ~~~
 
-La columna **PROCESSOR** indica el uso de CPU y GPU. En el modo de solo procesador debes ver **100% CPU**. Si no aparece el modelo, repite la búsqueda por significado. Cuando los vectores ya existen en PostgreSQL, consultar las recomendaciones puede hacerse sin cargar el modelo en memoria.
+En Windows con `amd`, ejecuta en PowerShell lo siguiente para consultar directamente la instancia de Lúmina.
+
+~~~powershell
+(Invoke-RestMethod http://127.0.0.1:11435/api/ps).models | Select-Object name, size_vram
+~~~
+
+El campo `size_vram` debe ser mayor que cero. En la salida de `ollama ps`, la columna **PROCESSOR** indica el uso de CPU y GPU. En el modo de solo procesador debes ver **100% CPU**. Si no aparece el modelo, repite la búsqueda por significado. Cuando los vectores ya existen en PostgreSQL, consultar las recomendaciones puede hacerse sin cargar el modelo en memoria.
 
 ## Recorrido de cinco minutos
 
@@ -86,12 +119,9 @@ curl -s http://127.0.0.1:11435/api/tags
 docker compose exec ollama ollama pull qwen3-embedding:0.6b
 ~~~
 
-La última orden solo hace falta para una descarga manual. Si Ollama falla, Spring vuelve a comprobarlo cada 30 segundos. El modelo puede tardar varios minutos según la red y el equipo. El estado de salud del contenedor indica que el servicio responde. La indexación termina cuando la API indica **listo** y 32 de 32 libros.
+La última orden solo hace falta para una descarga manual si usas Ollama dentro de Docker. En Windows con AMD deja `AUTO_DESCARGA=true` en el primer arranque para que el script descargue el modelo. Si Ollama falla, Spring vuelve a comprobarlo cada 30 segundos. El modelo puede tardar varios minutos según la red y el equipo. El estado de salud del contenedor indica que el servicio responde. La indexación termina cuando la API indica **listo** y 32 de 32 libros.
 
-~~~bash
-docker compose stop
-docker compose start
-~~~
+Usa los scripts de parada y arranque de la primera sección para incluir las comprobaciones de GPU y el manejo de Ollama en Windows.
 
 Para quitar los contenedores sin borrar los volúmenes usa la siguiente orden. Conserva el historial, las listas y los modelos. Vuelve a usar la orden de arranque para recrear los contenedores.
 
@@ -141,6 +171,6 @@ También puedes [seguir la práctica de las clases 1 a 10](guia/LABORATORIO.md).
 
 Este ejemplo independiente trabaja con datos ficticios. No se conecta a SIABUC. Los perfiles son intercambiables y carecen de autenticación. El usuario de base de datos y la clave de demostración son locales. Mantén los puertos limitados a la máquina y usa datos sintéticos. Una instalación con usuarios reales requiere autorización por perfil, minimización del historial y gestión de credenciales y de permisos.
 
-Se validaron las configuraciones de Compose para CPU, AMD ROCm, Vulkan y NVIDIA. Se compilaron los proyectos y se probaron juntos Angular, Nginx, Spring, PostgreSQL 17 con pgvector y Ollama en CPU, ejecutando los procesos directamente. También se verificaron descarga automática, indexación, navegación, persistencia y operación sin Ollama. Se comprobó el cambio de los cuatro perfiles en el navegador. Tras la búsqueda semántica, Ollama indicó 100 % CPU y cero bytes de memoria de GPU para el modelo. Quedan sin comprobar el arranque de los contenedores y la ejecución en GPU.
+Se validaron las configuraciones de Compose para CPU, AMD ROCm, Vulkan, NVIDIA y Windows con AMD. Se compilaron los proyectos y se probaron juntos Angular, Nginx, Spring, PostgreSQL 17 con pgvector y Ollama en CPU, ejecutando los procesos directamente. También se verificaron descarga automática, indexación, navegación, persistencia y operación sin Ollama. Se comprobó el cambio de los cuatro perfiles en el navegador. Tras la búsqueda semántica, Ollama indicó 100 % CPU y cero bytes de memoria de GPU para el modelo. La parada se comprobó con Compose y un motor Docker simulado. Se verificó el rechazo de un modelo cargado solo en CPU y se simularon respuestas de GPU. Se revisó la sintaxis de los BAT y se ejecutó la lógica de PowerShell con servicios simulados. Quedan por verificar el arranque con Docker real, la ejecución en Windows y la aceleración en hardware AMD.
 
 Las portadas y escenas se crearon para este ejemplo. Las licencias de Manrope y DM Serif Display están en guia. Los pesos del modelo se descargan desde Ollama al iniciar. Consulta la documentación de [Ollama en Docker](https://docs.ollama.com/docker), [embeddings](https://docs.ollama.com/capabilities/embeddings), [Qwen3 Embedding](https://ollama.com/library/qwen3-embedding:0.6b) y [pgvector](https://github.com/pgvector/pgvector).
