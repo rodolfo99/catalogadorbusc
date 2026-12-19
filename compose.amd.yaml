@@ -5,6 +5,8 @@ services:
     image: ollama/ollama:0.40.25-rocm
     devices:
       - /dev/kfd:/dev/kfd
-      - /dev/dri:/dev/dri
+      - "${LUMINA_RENDER:-/dev/dri}:${LUMINA_RENDER:-/dev/dri}"
     environment:
+      MODELO: ${MODELO:-qwen3-embedding:0.6b}
+      AUTO_DESCARGA: ${AUTO_DESCARGA:-true}
       OLLAMA_VULKAN: "0"

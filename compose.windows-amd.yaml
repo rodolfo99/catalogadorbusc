@@ -1,0 +1,9 @@
+# Docker Desktop para Windows. Solo Ollama se ejecuta de forma nativa con Radeon.
+services:
+  ollama:
+    profiles: [ollama-contenedor]
+  servidor:
+    depends_on:
+      ollama: !reset null
+    environment:
+      OLLAMA_URL: http://host.docker.internal:${PUERTO_OLLAMA:-11435}
