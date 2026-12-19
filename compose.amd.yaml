@@ -1,0 +1,10 @@
+# Linux con AMDGPU y ROCm (entre otros, Ryzen AI Max+ 395 / gfx1151).
+# Conserva el servidor, el volumen de modelos y el puerto de compose.yaml.
+services:
+  ollama:
+    image: ollama/ollama:0.40.25-rocm
+    devices:
+      - /dev/kfd:/dev/kfd
+      - /dev/dri:/dev/dri
+    environment:
+      OLLAMA_VULKAN: "0"

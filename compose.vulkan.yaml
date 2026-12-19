@@ -1,0 +1,8 @@
+# Alternativa de Linux para controladores con Vulkan y acceso al nodo de render.
+services:
+  ollama:
+    image: ollama/ollama:0.40.25
+    devices:
+      - /dev/dri:/dev/dri
+    environment:
+      OLLAMA_VULKAN: "1"

@@ -1,0 +1,70 @@
+name: lumina
+services:
+  db:
+    image: pgvector/pgvector:0.8.1-pg17
+    environment:
+      POSTGRES_DB: lumina
+      POSTGRES_USER: lumina
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-lumina_demo_local}
+    volumes:
+      - biblioteca:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U lumina -d lumina"]
+      interval: 4s
+      timeout: 4s
+      retries: 25
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:0.40.25
+    environment:
+      OLLAMA_HOST: 0.0.0.0:11435
+      OLLAMA_KEEP_ALIVE: 10m
+      # Arranque en CPU. No se pasan dispositivos de vídeo ni se reserva GPU.
+      OLLAMA_VULKAN: "0"
+      NVIDIA_VISIBLE_DEVICES: "void"
+    ports:
+      - "127.0.0.1:${PUERTO_OLLAMA:-11435}:11435"
+    volumes:
+      - modelos:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "OLLAMA_HOST=127.0.0.1:11435 ollama list >/dev/null"]
+      interval: 15s
+      timeout: 8s
+      retries: 12
+    restart: unless-stopped
+
+  servidor:
+    build: ./servidor
+    depends_on:
+      db:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/lumina
+      DB_USER: lumina
+      DB_PASSWORD: ${DB_PASSWORD:-lumina_demo_local}
+      OLLAMA_URL: http://ollama:11435
+      MODELO: ${MODELO:-qwen3-embedding:0.6b}
+      AUTO_DESCARGA: ${AUTO_DESCARGA:-true}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/api/estado"]
+      interval: 5s
+      timeout: 4s
+      start_period: 20s
+      retries: 18
+    restart: unless-stopped
+
+  cliente:
+    build: ./cliente
+    depends_on:
+      servidor:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${PUERTO_WEB:-8088}:80"
+    restart: unless-stopped
+
+volumes:
+  biblioteca:
+  modelos:
