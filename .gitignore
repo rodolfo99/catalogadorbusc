@@ -1,0 +1,8 @@
+.env
+node_modules/
+.angular/
+dist/
+target/
+*.log
+.idea/
+.DS_Store
