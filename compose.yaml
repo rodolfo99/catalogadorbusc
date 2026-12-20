@@ -62,7 +62,7 @@ services:
       servidor:
         condition: service_healthy
     ports:
-      - "127.0.0.1:${PUERTO_WEB:-8088}:80"
+      - "${IP_WEB:-0.0.0.0}:${PUERTO_WEB:-8088}:80"
     restart: unless-stopped
 
 volumes:

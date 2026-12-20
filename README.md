@@ -20,6 +20,21 @@ Los scripts de parada usan [`docker compose stop`](https://docs.docker.com/refer
 
 **El modo `amd` exige la GPU AMD.** Antes de iniciar la web se genera un vector de prueba y se verifica el uso de la GPU. Si la comprobación falla, el comando devuelve un error. El modo de CPU se elige con `cpu` o ejecutando el script sin argumentos. La GPU acelera la generación de vectores. Spring y PostgreSQL calculan las demás puntuaciones.
 
+### Abrir Lúmina desde otro equipo o celular
+
+El servicio `cliente` publica la web y las rutas `/api` en todas las interfaces IPv4 del equipo (`IP_WEB=0.0.0.0`, puerto `8088`). Desde el mismo equipo abre [Lúmina](http://127.0.0.1:8088). Desde otro dispositivo de la misma red, usa la IP de la computadora que ejecuta Docker. Por ejemplo, si su IPv4 es `192.168.1.25`, abre `http://192.168.1.25:8088`. Si cambia esa dirección, basta con actualizar la URL en el navegador.
+
+**Usa una red de confianza.** La demo carece de autenticación. Quien pueda acceder al puerto web puede cambiar de perfil, ver historiales y registrar préstamos. Para limitar el acceso al equipo local, añade `IP_WEB=127.0.0.1` a tu archivo `.env`. También puedes indicar la IPv4 de una sola interfaz. PostgreSQL y Spring siguen sin puertos publicados directamente. Ollama mantiene su puerto local.
+
+Si Lúmina ya está en marcha, conserva tu `.env` y aplica el cambio solo al cliente desde la carpeta del proyecto.
+
+~~~bash
+docker compose up -d --no-deps cliente
+docker compose port cliente 80
+~~~
+
+Con los valores predeterminados, el último comando debe mostrar `0.0.0.0:8088`. Si la web abre en el servidor pero falla desde el celular, comprueba que ambos estén en la misma red, que el Wi-Fi permita comunicación entre dispositivos y que el firewall permita el puerto web desde tu red de confianza.
+
 ### Dónde se ejecuta Ollama
 
 Ollama se ejecuta en el mismo equipo, en el puerto `11435` de forma predeterminada. No necesitas un servidor externo para las consultas. La primera ejecución requiere Internet para descargar las imágenes, las dependencias y el modelo.
@@ -47,7 +62,7 @@ Abre [la biblioteca](http://127.0.0.1:8088). El servidor solicita al contenedor 
 
 | Servicio | Implementación | Acceso predeterminado |
 | --- | --- | --- |
-| cliente | Angular 22, Nginx | [127.0.0.1:8088](http://127.0.0.1:8088) |
+| cliente | Angular 22, Nginx | Puerto 8088 en todas las interfaces IPv4, incluido [localhost](http://127.0.0.1:8088) |
 | servidor | Spring Boot 3.5.16, Java 21 | [Estado de la API](http://127.0.0.1:8088/api/estado) a través de Nginx |
 | db | PostgreSQL 17 y pgvector | Solo en la red privada de Compose, db:5432 |
 | ollama | Ollama 0.40.25, volumen propio de modelos | [127.0.0.1:11435/api/tags](http://127.0.0.1:11435/api/tags) |
@@ -169,7 +184,7 @@ También puedes [seguir la práctica de las clases 1 a 10](guia/LABORATORIO.md).
 
 ## Alcance y verificación
 
-Este ejemplo independiente trabaja con datos ficticios. No se conecta a SIABUC. Los perfiles son intercambiables y carecen de autenticación. El usuario de base de datos y la clave de demostración son locales. Mantén los puertos limitados a la máquina y usa datos sintéticos. Una instalación con usuarios reales requiere autorización por perfil, minimización del historial y gestión de credenciales y de permisos.
+Este ejemplo independiente trabaja con datos ficticios. No se conecta a SIABUC. Los perfiles son intercambiables y carecen de autenticación. El usuario de base de datos y la clave de demostración son locales. Usa datos sintéticos y evita exponer la demo a Internet. Una instalación con usuarios reales requiere autorización por perfil, minimización del historial y gestión de credenciales y de permisos.
 
 Se validaron las configuraciones de Compose para CPU, AMD ROCm, Vulkan, NVIDIA y Windows con AMD. Se compilaron los proyectos y se probaron juntos Angular, Nginx, Spring, PostgreSQL 17 con pgvector y Ollama en CPU, ejecutando los procesos directamente. También se verificaron descarga automática, indexación, navegación, persistencia y operación sin Ollama. Se comprobó el cambio de los cuatro perfiles en el navegador. Tras la búsqueda semántica, Ollama indicó 100 % CPU y cero bytes de memoria de GPU para el modelo. La parada se comprobó con Compose y un motor Docker simulado. Se verificó el rechazo de un modelo cargado solo en CPU y se simularon respuestas de GPU. Se revisó la sintaxis de los BAT y se ejecutó la lógica de PowerShell con servicios simulados. Quedan por verificar el arranque con Docker real, la ejecución en Windows y la aceleración en hardware AMD.
 
