@@ -63,10 +63,10 @@
     </div>
   </header>
 
-  <ng-template #tarjeta let-id let-tipo="tipo" let-pos="pos">
+  <ng-template #tarjeta let-id let-tipo="tipo" let-prestamo="prestamo" let-pos="pos">
     @let l = libro(id);
     <article class="tarjeta">
-      <button class="abrir" (click)="ver(id)" [attr.aria-label]="l.titulo + ' · ' + l.autor">
+      <button class="abrir" (click)="ver(id, prestamo)" [attr.aria-label]="l.titulo + ' · ' + l.autor">
         <div class="cubierta">
           <img [src]="'arte/' + id + '.webp'" loading="lazy" [alt]="l.titulo" />
           @if (tipo === "tendencia") {
@@ -78,6 +78,9 @@
         </div>
         <span class="autor">{{ l.autor }}</span>
         @switch (tipo) {
+          @case ("vista") {
+            <span class="dato">Similitud {{ prestamo.sugerencias[pos].puntaje | number: "1.3-3" }}</span>
+          }
           @case ("destello") {
             <span class="dato">Afinidad {{ d.recomendaciones.paraTi[pos].puntaje | number: "1.3-3" }}</span>
           }
@@ -166,33 +169,14 @@
         <p class="solo-voz" role="status">
           {{ cambiando() ? "Cambiando de usuario" : "Recomendaciones de " + nombre() }}
         </p>
-        @for (f of filas(); track f.icono; let primera = $first) {
-          <section class="fila">
+        @for (f of filas(); track f.porPrestamo?.prestamo ?? f.icono) {
+          <section class="fila" [class.por-prestamo]="f.porPrestamo">
             <div class="cabecera">
-              @if (primera) {
-                <div class="titulo-lector">
-                  <h2><ico [n]="f.icono" />{{ f.nombre }}</h2>
-                  <label class="selector" title="Cambiar usuario">
-                    <ico n="comunidad" />
-                    <span>Cambiar usuario</span>
-                    <ico n="abrir" />
-                    <select
-                      #selector
-                      aria-label="Cambiar usuario de las recomendaciones"
-                      (change)="seleccionar(selector)"
-                      [disabled]="ocupado()"
-                    >
-                      @for (l of d.lectores; track l.id) {
-                        <option [value]="l.id" [selected]="l.id === lector()">{{ l.nombre }}</option>
-                      }
-                    </select>
-                  </label>
-                </div>
-              } @else {
-                <h2><ico [n]="f.icono" />{{ f.nombre }}</h2>
-              }
+              <h2><ico [n]="f.icono" />{{ f.nombre }}</h2>
               <div class="controles">
-                <button class="enlace" (click)="mostrarFila(f)">Ver todo</button>
+                @if (!f.porPrestamo) {
+                  <button class="enlace" (click)="mostrarFila(f)">Ver todo</button>
+                }
                 @if (f.ids.length > 3) {
                   <button
                     class="circulo"
@@ -216,11 +200,31 @@
               @for (id of f.ids; track id; let pos = $index) {
                 <ng-container
                   [ngTemplateOutlet]="tarjeta"
-                  [ngTemplateOutletContext]="{ $implicit: id, tipo: f.icono, pos: pos }"
+                  [ngTemplateOutletContext]="{
+                    $implicit: id,
+                    tipo: f.icono,
+                    prestamo: f.porPrestamo,
+                    pos: pos,
+                  }"
                 />
               }
             </div>
           </section>
+          @if (
+            d.recomendaciones.porPrestamo.length > 2 && f.porPrestamo === d.recomendaciones.porPrestamo[1]
+          ) {
+            <div class="mas-prestamos">
+              <button
+                #ampliar
+                class="secundario"
+                [attr.aria-expanded]="todasLasFilas()"
+                (click)="alternarPrestamos(ampliar)"
+              >
+                {{ todasLasFilas() ? "Ver menos recomendaciones" : "Ver más recomendaciones" }}
+                <ico n="abrir" />
+              </button>
+            </div>
+          }
         } @empty {
           <div class="vacio">
             Aún no hay préstamos en la biblioteca. Elige un libro en Explorar para empezar.
@@ -373,6 +377,12 @@
         @if (recomendacion(); as r) {
           <details>
             <summary><ico n="destello" />¿Por qué este libro?<ico n="abrir" /></summary>
+            @if (r.motivo; as motivo) {
+              <p>
+                <b>Porque viste «{{ motivo.titulo }}».</b> La similitud de este libro con el que pediste
+                prestado es {{ motivo.puntaje | number: "1.3-3" }} según el contenido de ambas fichas.
+              </p>
+            }
             @if (r.propia; as propia) {
               <p>
                 <b>Para ti.</b> Comparamos el contenido de este libro con el promedio de tus títulos prestados
@@ -442,7 +452,13 @@
             Mostramos hasta diez títulos de toda la biblioteca. Cada préstamo cuenta, incluidas las veces que
             se vuelve a pedir un libro. Verás esta fila aunque todavía no tengas historial.
           </p>
-          <p>Buscar, abrir fichas o guardar en Mi lista deja las tres selecciones sin cambios.</p>
+          <h3>Porque viste…</h3>
+          <p>
+            Cada préstamo da lugar a una fila de libros similares. Empezamos con los dos más recientes. Si hay
+            más, pulsa <b>Ver más recomendaciones</b> para desplegar las demás filas. Incluimos los préstamos
+            devueltos y omitimos de las sugerencias todos los títulos que ya pediste.
+          </p>
+          <p>Buscar, abrir fichas o guardar en Mi lista deja tus recomendaciones sin cambios.</p>
           @if (motor(); as m) {
             <div class="estado">
               <b>Ollama · {{ m.fase }}</b

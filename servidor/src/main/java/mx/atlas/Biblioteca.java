@@ -146,6 +146,31 @@ class Biblioteca {
             });
   }
 
+  // Se comparan todos los títulos del historial en una sola consulta.
+  Map<Integer, Map<Integer, Double>> similitudesPorLibro(Set<Integer> mios, String modelo) {
+    if (mios.isEmpty()) return Map.of();
+    return sql.sql(
+            """
+            SELECT origen.id, candidato.id, 1 - (origen.embedding <=> candidato.embedding)
+            FROM libros origen CROSS JOIN libros candidato
+            WHERE origen.id IN (:mios) AND candidato.id NOT IN (:mios)
+              AND origen.modelo=:modelo AND candidato.modelo=:modelo
+              AND origen.embedding IS NOT NULL AND candidato.embedding IS NOT NULL
+            """)
+        .param("mios", mios)
+        .param("modelo", modelo)
+        .query(
+            rs -> {
+              var porLibro = new HashMap<Integer, Map<Integer, Double>>();
+              while (rs.next()) {
+                porLibro
+                    .computeIfAbsent(rs.getInt(1), id -> new HashMap<>())
+                    .put(rs.getInt(2), rs.getDouble(3));
+              }
+              return porLibro;
+            });
+  }
+
   // Solo participan lectores con algún título en común. El denominador incluye
   // su historial completo, antes de excluir los títulos que ya conoce el lector.
   List<Motor.Comunitaria> comunidad(int lector, Set<Integer> mios) {

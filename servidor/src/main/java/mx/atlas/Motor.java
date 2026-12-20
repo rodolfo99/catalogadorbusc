@@ -1,14 +1,17 @@
 package mx.atlas;
 
+import java.time.Instant;
 import java.util.*;
 
-// Las tres filas son independientes. Una similitud no representa una probabilidad.
+// Las filas se ordenan de forma independiente. Una similitud no representa una probabilidad.
 final class Motor {
   record Sugerencia(int libro, double puntaje) {}
 
   record Comunitaria(int libro, long vecinos, double votos) {}
 
   record Popular(int libro, long prestamos) {}
+
+  record PorPrestamo(long prestamo, int origen, Instant inicio, List<Sugerencia> sugerencias) {}
 
   record Perfil(List<Sugerencia> paraTi, String metodo, int titulos) {}
 
@@ -17,9 +20,14 @@ final class Motor {
       String metodo,
       int titulos,
       List<Comunitaria> comunidad,
-      List<Popular> populares) {
-    Panel(Perfil perfil, List<Comunitaria> comunidad, List<Popular> populares) {
-      this(perfil.paraTi(), perfil.metodo(), perfil.titulos(), comunidad, populares);
+      List<Popular> populares,
+      List<PorPrestamo> porPrestamo) {
+    Panel(
+        Perfil perfil,
+        List<Comunitaria> comunidad,
+        List<Popular> populares,
+        List<PorPrestamo> porPrestamo) {
+      this(perfil.paraTi(), perfil.metodo(), perfil.titulos(), comunidad, populares, porPrestamo);
     }
   }
 
@@ -53,15 +61,50 @@ final class Motor {
 
   // La ficha compara dos libros sin usar el historial del lector.
   static List<Integer> similares(List<Libro> libros, int origen, Map<Integer, Double> semantica) {
+    return porContenido(libros, new Tfidf(libros), origen, semantica, Set.of()).stream()
+        .map(Sugerencia::libro)
+        .toList();
+  }
+
+  // Una fila por movimiento, del más reciente al más antiguo. Para las renovaciones
+  // del mismo título reutilizamos las afinidades sin perder la fecha de cada préstamo.
+  static List<PorPrestamo> porPrestamo(
+      List<Libro> libros,
+      List<Biblioteca.Prestamo> prestamos,
+      Set<Integer> mios,
+      Map<Integer, Map<Integer, Double>> semantica) {
+    if (prestamos.isEmpty()) return List.of();
     var texto = new Tfidf(libros);
+    var cache = new HashMap<Integer, List<Sugerencia>>();
+    var filas = new ArrayList<PorPrestamo>();
+    for (var p : prestamos) {
+      var sugerencias =
+          cache.computeIfAbsent(
+              p.libro(),
+              id -> porContenido(libros, texto, id, semantica.getOrDefault(id, Map.of()), mios));
+      if (!sugerencias.isEmpty())
+        filas.add(new PorPrestamo(p.id(), p.libro(), p.inicio(), sugerencias));
+    }
+    return filas;
+  }
+
+  // Cada fila "Porque viste" parte del contenido de un solo libro prestado.
+  static List<Sugerencia> porContenido(
+      List<Libro> libros,
+      Tfidf texto,
+      int origen,
+      Map<Integer, Double> semantica,
+      Set<Integer> excluir) {
     return libros.stream()
-        .filter(l -> l.id() != origen)
+        .filter(l -> l.id() != origen && !excluir.contains(l.id()))
         .map(
             l -> {
               double palabras = texto.coseno(origen, l.id());
               Double vector = semantica.get(l.id());
               double afinidad =
-                  vector == null ? palabras : 0.35 * palabras + 0.65 * Math.max(0, vector);
+                  vector == null || !Double.isFinite(vector)
+                      ? palabras
+                      : 0.35 * palabras + 0.65 * Math.clamp(vector, 0.0, 1.0);
               return new Sugerencia(l.id(), afinidad);
             })
         .filter(s -> s.puntaje() > 0)
@@ -69,7 +112,6 @@ final class Motor {
             Comparator.comparingDouble(Sugerencia::puntaje)
                 .reversed()
                 .thenComparingInt(Sugerencia::libro))
-        .map(Sugerencia::libro)
         .limit(12)
         .toList();
   }

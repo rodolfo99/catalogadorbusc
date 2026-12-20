@@ -1287,58 +1287,6 @@ meter::-webkit-meter-bar {
   }
 }
 
-/* Un único perfil activo, tanto en la cabecera como en las recomendaciones. */
-.titulo-lector,
-.selector {
-  display: flex;
-  align-items: center;
-}
-.titulo-lector {
-  gap: 18px;
-  flex-wrap: wrap;
-}
-.selector {
-  position: relative;
-  flex-shrink: 0;
-  border: 1px solid #ad96ff52;
-  background: #a585ff16;
-  color: #cbbaff;
-  border-radius: 20px;
-  padding: 0 12px;
-  height: 35px;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 700;
-}
-.selector:hover {
-  background: #ac91ff30;
-  border-color: #ae92fb;
-}
-.selector:focus-within {
-  outline: 2px solid var(--lila);
-  outline-offset: 3px;
-}
-.selector ico {
-  width: 16px;
-  height: 16px;
-}
-.selector ico:last-of-type {
-  width: 14px;
-  height: 14px;
-}
-.selector select {
-  opacity: 0;
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  font: inherit;
-  color-scheme: dark;
-  cursor: pointer;
-}
-.selector:has(:disabled) {
-  opacity: 0.65;
-}
 .solo-voz {
   position: absolute;
   overflow: hidden;
@@ -1351,44 +1299,34 @@ meter::-webkit-meter-bar {
   line-height: 1.45;
   font-size: 14px;
 }
+
+.mas-prestamos {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 var(--margen) 32px;
+  gap: var(--gap);
+}
+.mas-prestamos::before,
+.mas-prestamos::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--borde);
+}
+.mas-prestamos .secundario {
+  scroll-margin-top: 135px;
+  color: #d2c6ff;
+  white-space: nowrap;
+}
+.mas-prestamos [aria-expanded='true'] ico {
+  transform: rotate(180deg);
+}
 @media (max-width: 690px) {
-  .titulo-lector {
-    gap: 10px;
-  }
-  .selector {
-    padding: 0 9px;
-    height: 34px;
-    gap: 5px;
-    font-size: 12px;
-  }
-  .selector ico:first-child {
+  .por-prestamo .controles {
     display: none;
   }
-}
-@media (max-width: 525px) {
-  .selector span {
-    display: none;
-  }
-  .selector ico:first-child {
-    display: inline-flex;
-  }
-  .selector {
-    padding: 0 11px;
-    gap: 4px;
-    height: 36px;
-  }
-  .cabecera:has(.titulo-lector) {
-    gap: 6px;
-  }
-}
-@media (max-width: 360px) {
-  .titulo-lector h2 {
-    font-size: 17px;
-  }
-  .titulo-lector h2 ico {
-    display: none;
-  }
-  .titulo-lector {
+  .mas-prestamos {
     gap: 6px;
   }
 }

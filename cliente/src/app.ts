@@ -19,6 +19,7 @@ import {
   Fila,
   Libro,
   Prestamo,
+  PorPrestamo,
   Resultado,
   Seccion,
 } from "./tipos";
@@ -73,6 +74,11 @@ export class App implements OnDestroy {
   readonly cambiando = signal(false);
   readonly ficha = signal<Libro | null>(null);
   readonly afines = signal<number[]>([]);
+  readonly todasLasFilas = signal(false);
+  private readonly desdePrestamo = signal<PorPrestamo | null>(null);
+  private readonly fechaPrestamo = new Intl.DateTimeFormat("es-MX", {
+    dateStyle: "long",
+  });
   readonly modoHistorial = signal(false);
   readonly nombre = computed(
     () =>
@@ -100,8 +106,17 @@ export class App implements OnDestroy {
     const comunidad = r.comunidad.find((x) => x.libro === id);
     const indice = r.populares.findIndex((x) => x.libro === id);
     const popular = r.populares[indice];
-    return propia || comunidad || popular
-      ? { propia, comunidad, popular, puesto: indice + 1 }
+    const fila = this.desdePrestamo();
+    const sugerencia = fila?.sugerencias.find((x) => x.libro === id);
+    const motivo =
+      fila && sugerencia
+        ? {
+            titulo: this.libro(fila.origen).titulo,
+            puntaje: sugerencia.puntaje,
+          }
+        : null;
+    return propia || comunidad || popular || motivo
+      ? { propia, comunidad, popular, puesto: indice + 1, motivo }
       : null;
   });
   readonly filas = computed(() => {
@@ -135,6 +150,23 @@ export class App implements OnDestroy {
         ids: r.populares.map((x) => x.libro),
       },
     ];
+    const porPrestamo = this.todasLasFilas()
+      ? r.porPrestamo
+      : r.porPrestamo.slice(0, 2);
+    for (const fila of porPrestamo) {
+      const origen = this.libro(fila.origen);
+      filas.push({
+        nombre: "Porque viste «" + origen.titulo + "»",
+        descripcion:
+          "Por tu préstamo del " +
+          this.fechaPrestamo.format(new Date(fila.inicio)) +
+          " · " +
+          origen.genero,
+        icono: "vista",
+        porPrestamo: fila,
+        ids: fila.sugerencias.map((x) => x.libro),
+      });
+    }
     return filas.filter((f) => f.ids.length);
   });
   readonly seleccion = computed(() => {
@@ -215,13 +247,12 @@ export class App implements OnDestroy {
       if (this.ocupado()) return;
       if (estado.fase !== this.datos()?.estado.fase) {
         await this.cargar();
-        if (this.ficha()) this.ver(this.ficha()!.id);
+        if (this.ficha()) this.cargarAfines(this.ficha()!.id);
       } else this.motor.set(estado);
     } catch {
       /* Los datos ya visibles se conservan si falla una consulta de estado. */
     }
   }
-  // El mismo cambio se usa desde la cabecera y desde la primera fila.
   // Hasta recibir la nueva página se conserva el perfil completo anterior.
   async cambiarPerfil(id: number) {
     this.perfil.set(false);
@@ -234,6 +265,7 @@ export class App implements OnDestroy {
       const pagina = await api<Datos>("/lectores/" + id);
       this.cerrar();
       if (!this.enInicio()) this.ir("Inicio");
+      this.todasLasFilas.set(false);
       this.lector.set(id);
       this.datos.set(pagina);
       this.motor.set(pagina.estado);
@@ -265,12 +297,6 @@ export class App implements OnDestroy {
     }
   }
 
-  seleccionar(control: HTMLSelectElement) {
-    const id = Number(control.value);
-    control.value = String(this.lector());
-    void this.cambiarPerfil(id);
-  }
-
   ir(seccion: Seccion) {
     this.limpiar();
     this.perfil.set(false);
@@ -279,6 +305,13 @@ export class App implements OnDestroy {
     this.modoHistorial.set(false);
     this.genero.set("Todos");
     window.scrollTo(0, 0);
+  }
+  alternarPrestamos(boton: HTMLButtonElement) {
+    this.todasLasFilas.update((v) => !v);
+    if (this.todasLasFilas())
+      afterNextRender(() => boton.scrollIntoView({ block: "start" }), {
+        injector: this.injector,
+      });
   }
   mostrarFila(f: Fila) {
     this.fila.set(f);
@@ -343,10 +376,14 @@ export class App implements OnDestroy {
       }
     }, demora);
   }
-  ver(id: number) {
+  ver(id: number, fila?: PorPrestamo) {
+    this.desdePrestamo.set(fila ?? null);
     this.ficha.set(this.libro(id));
-    this.afines.set([]);
     this.abrir();
+    this.cargarAfines(id);
+  }
+  private cargarAfines(id: number) {
+    this.afines.set([]);
     const v = ++this.modificado;
     api<number[]>("/libros/" + id + "/similares")
       .then((ids) => {

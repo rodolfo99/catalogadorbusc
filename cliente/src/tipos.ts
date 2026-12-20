@@ -25,6 +25,12 @@ export interface Sugerencia {
   libro: number;
   puntaje: number;
 }
+export interface PorPrestamo {
+  prestamo: number;
+  origen: number;
+  inicio: string;
+  sugerencias: Sugerencia[];
+}
 export interface Comunitaria {
   libro: number;
   vecinos: number;
@@ -45,6 +51,7 @@ export interface Datos {
     titulos: number;
     comunidad: Comunitaria[];
     populares: Popular[];
+    porPrestamo: PorPrestamo[];
   };
   estado: Estado;
 }
@@ -57,6 +64,7 @@ export interface Fila {
   nombre: string;
   ids: number[];
   descripcion: string;
-  icono: 'destello' | 'comunidad' | 'tendencia';
+  icono: 'destello' | 'comunidad' | 'tendencia' | 'vista';
+  porPrestamo?: PorPrestamo;
 }
 export type Seccion = 'Inicio' | 'Explorar' | 'Mi lista' | 'Mis préstamos';

@@ -1,6 +1,6 @@
-# Tres recomendaciones a partir de préstamos
+# Recomendaciones a partir de préstamos
 
-En esta práctica seguirás al perfil de Rodolfo. El objetivo es reproducir la primera sugerencia de cada fila y comprobar cuál puede cambiar cuando otra persona pide un libro. Los resultados de referencia corresponden a los 143 movimientos iniciales con Qwen3 Embedding en CPU. Si ya usaste la biblioteca, conserva tus datos y compara las fórmulas con tus propios resultados.
+En esta práctica seguirás al perfil de Rodolfo. El objetivo es reproducir las tres primeras selecciones y comprobar cuál puede cambiar cuando otra persona pide un libro. Los resultados de referencia corresponden a los 143 movimientos iniciales con Qwen3 Embedding en CPU. Si ya usaste la biblioteca, conserva tus datos y compara las fórmulas con tus propios resultados.
 
 [Inicio](inicio.jpg) · [Vista móvil](movil.png) · [Explicación en la ficha](detalle.png) · [Búsqueda semántica](busqueda.png)
 
@@ -58,7 +58,7 @@ Get-Content -Raw -Encoding UTF8 guia/practica.sql | docker compose exec -T db ps
 
 ## 5. Hacer un experimento en la pantalla
 
-1. Abre **Inicio** con el modelo listo. Cambia de usuario y compara las tres filas con la tabla. Las pequeñas variaciones de los vectores dependen del modelo y del dispositivo.
+1. Abre **Inicio** con el modelo listo. Cambia de usuario y compara las tres primeras filas con la tabla. Las pequeñas variaciones de los vectores dependen del modelo y del dispositivo.
 2. Elige **Invitado**. Mientras esté vacío su historial, solo verá la clasificación global. Pide *Un mar de estrellas* y después *Ecos del mañana* en este perfil. Esto deja movimientos en la demo.
 3. Regresa a **Rodolfo**. Verifica que sus afinidades personales son idénticas. Invitado ahora comparte el libro 20 y aporta un voto al 6. El libro 20 pasa a diez préstamos y queda primero en la clasificación global.
 4. Devuelve ambos con **Invitado**. La devolución conserva la historia. Si pides el 20 de nuevo, observa qué conteo aumenta. Busca por palabras o guarda un título y vuelve a comparar.
@@ -70,9 +70,22 @@ Get-Content -Raw -Encoding UTF8 guia/practica.sql | docker compose exec -T db ps
 | Mateo | Ética y algoritmos | Ética y algoritmos | El umbral del tiempo |
 | Invitado | Sin historial | Sin coincidencias | El umbral del tiempo |
 
-La búsqueda por significado usa el texto de la consulta. **Libros similares** dentro de una ficha compara pares de libros usando 65 % de coseno semántico con mínimo cero y 35 % de TF-IDF, o solo TF-IDF cuando falta el vector. Esos pesos son exclusivos de la ficha.
+## 6. Desplegar una fila por préstamo
 
-## 6. Consultar la API de la versión 1.2.0
+Elige **Rodolfo**. Con los datos iniciales, observa las dos últimas filas y pulsa **Ver más recomendaciones**. La misma pantalla se amplía con otros dos préstamos. Puedes consultar [la captura del resultado](mas-recomendaciones.jpg).
+
+| Orden del préstamo | Encabezado | Primera sugerencia con el modelo listo |
+| --- | --- | --- |
+| 1 | Porque viste «Un mar de estrellas» | Los días del sol |
+| 2 | Porque viste «Bosque adentro» | La ruta del jaguar |
+| 3 | Porque viste «El umbral del tiempo» | El viaje de la luz |
+| 4 | Porque viste «Python para todos» | Datos que cuentan |
+
+La aplicación ordena por inicio del préstamo descendente y desempata por ID de movimiento descendente. Para cada libro del historial compara sus temas y su descripción con el resto del catálogo. La puntuación combina 65 % de coseno semántico con mínimo cero y 35 % de coseno TF-IDF. Cuando falta el vector se usa TF-IDF. **Libros similares** en la ficha utiliza la misma fórmula. Las filas de inicio excluyen todos los títulos prestados al lector antes de elegir hasta doce resultados positivos por fila.
+
+La API calcula las similitudes de los libros prestados en una sola consulta de pgvector. Si se repite el título, reutiliza los resultados y conserva cada movimiento con su fecha. Las filas sin candidatos se omiten. El botón aparece si existen más de dos filas con resultados. Abrir una ficha por sí solo no genera una fila.
+
+## 7. Consultar la API de la versión 1.2.1
 
 ~~~bash
 curl -s http://127.0.0.1:8088/api/lectores/1/para-ti
@@ -83,13 +96,15 @@ curl -sG http://127.0.0.1:8088/api/buscar --data-urlencode 'q=astronomía' --dat
 | Método y ruta | Efecto |
 | --- | --- |
 | GET /api/lectores/{lector}/para-ti | Selección personal, método y número de títulos distintos. Consulta únicamente los préstamos del lector indicado |
-| GET /api/lectores/{lector} | Página con catálogo, perfiles visibles, historial y lista del usuario activo, tres selecciones y estado |
+| GET /api/lectores/{lector} | Página con catálogo, perfiles visibles, historial y lista del usuario activo, selecciones generales, filas por préstamo y estado |
 | GET /api/estado | Estado de Ollama e indexación |
 | GET /api/buscar?q=...&semantica=true | Búsqueda por significado con alternativa textual |
 | GET /api/libros/{libro}/similares | IDs cercanos por contenido |
 | POST /api/lectores/{lector}/prestamos/{libro} | Alta de préstamo y respuesta con su ID |
 | PATCH /api/lectores/{lector}/prestamos/{prestamo}/devolucion | Devolución con el ID del movimiento |
 | PUT o DELETE /api/lectores/{lector}/guardados/{libro} | Guardar o quitar de Mi lista |
+
+En 1.2.1, `recomendaciones.porPrestamo` contiene las filas ya ordenadas. Cada fila lleva el ID del movimiento (`prestamo`), el ID del título prestado (`origen`), la fecha (`inicio`) y una lista `sugerencias` con `libro` y `puntaje`. El botón de Angular despliega las filas restantes sin hacer consultas adicionales. La ruta `/para-ti` conserva el cálculo del perfil personal.
 
 Al migrar otro cliente desde la versión 1.1, lee `recomendaciones.paraTi` como una lista de objetos con `libro` y `puntaje`. Ahora `comunidad` y `populares` contienen objetos en lugar de ID sueltos. Cada elemento de `comunidad` incluye `libro`, `vecinos` y `votos`. En `populares`, cada elemento incluye `libro` y `prestamos`. En el mismo bloque se incluyen `metodo` y `titulos`. Cuando el historial está vacío, el método es `sin_historial` y ambas listas personalizadas están vacías. La página ya no incluye `similares`. Consúltalo en la ruta de cada ficha.
 

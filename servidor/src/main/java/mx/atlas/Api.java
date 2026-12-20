@@ -43,12 +43,19 @@ class Api {
     var mios = Motor.historial(prestamos);
     var estado = ollama.estado();
     var perfil = perfilPersonal(libros, mios, estado);
+    var porPrestamo =
+        Motor.porPrestamo(
+            libros,
+            prestamos,
+            mios,
+            estado.listo() ? biblioteca.similitudesPorLibro(mios, estado.modelo()) : Map.of());
     return new Pagina(
         lectores,
         libros,
         prestamos,
         biblioteca.guardados(id),
-        new Motor.Panel(perfil, biblioteca.comunidad(id, mios), biblioteca.populares()),
+        new Motor.Panel(
+            perfil, biblioteca.comunidad(id, mios), biblioteca.populares(), porPrestamo),
         estado);
   }
 
