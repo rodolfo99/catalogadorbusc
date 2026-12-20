@@ -144,4 +144,35 @@ class MotorTest {
     assertTrue(Motor.porPrestamo(libros, List.of(p), Set.of(5), Map.of()).isEmpty());
     assertTrue(Motor.porPrestamo(libros, List.of(), Set.of(), Map.of()).isEmpty());
   }
+
+  @Test
+  void busquedaAmbiguaNoSumaImpresionesComoBusquedasDeLibros() {
+    assertNull(Busquedas.objetivo("aprendizaje", List.of(2, 3), null, libros));
+    assertNull(Busquedas.objetivo("sin resultados", List.of(), null, libros));
+    assertEquals(3, Busquedas.objetivo("aprendizaje", List.of(2, 3), 3, libros));
+  }
+
+  @Test
+  void busquedaPorTituloExactoIgnoraAcentosYMayusculas() {
+    assertEquals(2, Busquedas.objetivo("APRENDIZAJE  automatico", List.of(1, 2, 3), null, libros));
+    assertEquals(4, Busquedas.objetivo("jav", List.of(4), null, libros));
+  }
+
+  @Test
+  void noSeAdmiteUnTituloQueNoEstabaEnLosResultados() {
+    assertThrows(
+        org.springframework.web.server.ResponseStatusException.class,
+        () -> Busquedas.objetivo("aprendizaje", List.of(2, 3), 4, libros));
+  }
+
+  @Test
+  void unMismoTituloNoSeDuplicaEnElPerfilDeBusquedas() {
+    var recientes =
+        List.of(
+            new Busquedas.Reciente(14L, "Java", false, Instant.EPOCH, 4, 4),
+            new Busquedas.Reciente(13L, "jav", false, Instant.EPOCH, 4, 4),
+            new Busquedas.Reciente(12L, "aprendizaje", true, Instant.EPOCH, null, 2),
+            new Busquedas.Reciente(11L, "desconocido", false, Instant.EPOCH, null, null));
+    assertEquals(Set.of(2, 4), Busquedas.referencias(recientes));
+  }
 }

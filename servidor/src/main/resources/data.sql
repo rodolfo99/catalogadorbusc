@@ -73,3 +73,18 @@ SELECT lector, libro, now()-(dias*12+5)*interval '1 day',
        CASE WHEN dias=0 AND lector IN(1,2,3) THEN NULL ELSE now()-(dias*12+1)*interval '1 day' END,
        lector || '-' || libro
 FROM movimientos ON CONFLICT DO NOTHING;
+
+-- Consultas ficticias de la demo, solo al inicializar la tabla. Los lectores
+-- simulados 5 a 22 conservan sus datos aunque se borre el historial de un perfil.
+WITH ejemplos(lector, libro) AS (VALUES
+ (1,30),(1,9),(2,19),(2,8),(3,31),(3,27),
+ (5,9),(6,30),(7,8),(8,9),(9,9),(10,1),(11,18),(12,18),
+ (13,27),(14,30),(15,18),(16,30),(17,3),(18,1),(19,4),(20,1),(21,6),(22,9),
+ (5,1),(6,9),(7,18),(8,3),(9,18),(10,8),(11,4),(12,10),(13,9),(14,8)
+)
+INSERT INTO busquedas(lector, texto, semantica, fecha, resultados, libro)
+SELECT e.lector, l.titulo, false,
+       now() - (33 - e.libro) * interval '1 hour', ARRAY[l.id], l.id
+FROM ejemplos e JOIN libros l ON l.id=e.libro
+WHERE NOT EXISTS (SELECT 1 FROM busquedas)
+ORDER BY e.libro, e.lector;

@@ -10,11 +10,17 @@ parser.add_argument('--ollama', action='store_true', help='Requiere índice comp
 parser.add_argument('--cpu', action='store_true', help='Prueba Ollama y comprueba que el modelo use solo CPU')
 parser.add_argument('--url-ollama', default='http://127.0.0.1:11435', help='Dirección de Ollama para la prueba de CPU')
 parser.add_argument('--prestamo', action='store_true', help='Registra y devuelve un libro. Deja historial en Invitado')
+parser.add_argument('--busqueda', action='store_true', help='Confirma una búsqueda en Invitado y comprueba el contador. Deja historial')
+parser.add_argument('--limite-busquedas', action='store_true',
+                    help='Solo para pruebas con Invitado vacío. Registra once búsquedas y conserva las diez últimas')
 args = parser.parse_args()
 
 
-def api(ruta, metodo='GET', esperado=200):
+def api(ruta, metodo='GET', esperado=200, datos=None):
     req = Request(args.url.rstrip('/') + '/api/' + ruta, method=metodo)
+    if datos is not None:
+        req.data = json.dumps(datos).encode()
+        req.add_header('Content-Type', 'application/json')
     try:
         with urlopen(req, timeout=70) as r:
             codigo, body = r.status, r.read()
@@ -43,6 +49,28 @@ def comprobar_filas(pagina):
         assert sugerencias == sorted(sugerencias, key=lambda x: (-x['puntaje'], x['libro']))
         assert por_titulo.setdefault(fila['origen'], sugerencias) == sugerencias
     print(' ', len(filas), 'filas por préstamo ·', max(0, len(filas) - 2), 'al desplegar')
+
+
+def comprobar_busquedas(pagina):
+    panel = pagina['busquedas']
+    recientes = panel['recientes']
+    assert len(recientes) <= panel['limite'] == 10
+    assert recientes == sorted(recientes, key=lambda b: -b['id'])
+    origenes = {b['referencia'] for b in recientes if b['referencia'] is not None}
+    omitidos = {m['libro'] for m in pagina['prestamos']} | origenes
+    sugerencias = panel['sugerencias']
+    ids = [s['libro'] for s in sugerencias]
+    assert len(ids) == len(set(ids)) <= 12 and omitidos.isdisjoint(ids)
+    assert all(0 < s['puntaje'] <= 1 for s in sugerencias)
+    assert sugerencias == sorted(sugerencias, key=lambda s: (-s['puntaje'], s['libro']))
+    if not origenes:
+        assert not sugerencias
+    ranking = panel['masBuscados']
+    assert ranking == datos['busquedas']['masBuscados']
+    assert len(ranking) == len({b['libro'] for b in ranking}) <= 10
+    assert ranking == sorted(ranking, key=lambda b: (-b['cantidad'], b['libro']))
+    assert all(set(b) == {'libro', 'cantidad'} and b['cantidad'] > 0 for b in ranking)
+    print(' ', len(recientes), 'consultas recientes ·', len(ids), 'sugerencias por búsqueda')
 
 
 estado = api('estado')
@@ -74,6 +102,7 @@ for lector in datos['lectores']:
     assert all(0 < x['votos'] <= x['vecinos'] for x in rec['comunidad'])
     print(lector['nombre'], '·', rec['metodo'])
     comprobar_filas(pagina)
+    comprobar_busquedas(pagina)
     for fila, valor in [('paraTi', 'puntaje'), ('comunidad', 'votos'), ('populares', 'prestamos')]:
         lista = rec[fila]
         ids = [x['libro'] for x in lista]
@@ -150,3 +179,57 @@ if args.prestamo:
     if final['recomendaciones']['metodo'] == rec['metodo']:
         assert final['recomendaciones'] == rec
     print('OK · lista, préstamo, duplicado, devolución e historial')
+
+
+if args.limite_busquedas:
+    perfil = 'lectores/4'
+    historial = api(perfil)['busquedas']
+    if historial['recientes']:
+        raise SystemExit('Esta prueba requiere un Invitado sin búsquedas en una base de pruebas.')
+    otro = api('lectores/1')['busquedas']['recientes']
+    primero = historial['masBuscados'][0]
+    libro = primero['libro']
+    ruta = perfil + '/busquedas'
+    inicial = api(ruta, 'POST', 201, {'texto': titulos[libro], 'libro': libro})['idBusqueda']
+    ids = []
+    for i in range(10):
+        respuesta = api(ruta, 'POST', 201, {'texto': f'zzpruebasinresultados{i}'})
+        assert not respuesta['libros']
+        ids.append(respuesta['idBusqueda'])
+    final = api(perfil)['busquedas']
+    assert [b['id'] for b in final['recientes']] == ids[::-1]
+    assert not final['sugerencias']
+    assert final['masBuscados'][0] == {'libro': libro, 'cantidad': primero['cantidad'] + 1}
+    assert api('lectores/1')['busquedas']['recientes'] == otro
+    api(f'{ruta}/{inicial}/libros/{libro}', 'PUT', 404)
+    print('OK · la búsqueda 11 elimina la primera, conserva el conteo y actualiza las referencias')
+
+
+if args.busqueda:
+    perfil = 'lectores/4'
+    antes = api(perfil)
+    otro = api('lectores/1')
+    consulta = {'texto': 'Inteligencia artificial', 'semantica': False}
+    previa = api('buscar', 'POST', datos=consulta)
+    assert 9 in previa['libros'] and 'idBusqueda' not in previa
+    assert api(perfil)['busquedas']['recientes'] == antes['busquedas']['recientes']
+    resultado = api(perfil + '/busquedas', 'POST', 201, consulta)
+    numero = resultado['idBusqueda']
+    api(f'lectores/1/busquedas/{numero}/libros/9', 'PUT', 404)
+    api(f'{perfil}/busquedas/{numero}/libros/9', 'PUT', 204)
+    despues = api(perfil)
+    ajeno = api('lectores/1')
+    assert [r['id'] for r in despues['busquedas']['recientes']] == (
+        [numero] + [r['id'] for r in antes['busquedas']['recientes'][:9]]
+    )
+    assert despues['busquedas']['recientes'][0]['libro'] == 9
+    assert otro['busquedas']['recientes'] == ajeno['busquedas']['recientes']
+    assert despues['busquedas']['masBuscados'] == ajeno['busquedas']['masBuscados']
+    if antes['estado']['fase'] == despues['estado']['fase']:
+        assert antes['recomendaciones'] == despues['recomendaciones']
+        assert otro['busquedas']['sugerencias'] == ajeno['busquedas']['sugerencias']
+    def total(pagina):
+        return next((x['cantidad'] for x in pagina['busquedas']['masBuscados'] if x['libro'] == 9), None)
+    if total(antes) is not None:
+        assert total(despues) == total(antes) + 1
+    print('OK · vista previa, confirmación, aislamiento y un solo conteo al abrir el título')

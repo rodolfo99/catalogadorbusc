@@ -1,4 +1,4 @@
-# Recomendaciones a partir de préstamos
+# Recomendaciones a partir de préstamos y búsquedas
 
 En esta práctica seguirás al perfil de Rodolfo. El objetivo es reproducir las tres primeras selecciones y comprobar cuál puede cambiar cuando otra persona pide un libro. Los resultados de referencia corresponden a los 143 movimientos iniciales con Qwen3 Embedding en CPU. Si ya usaste la biblioteca, conserva tus datos y compara las fórmulas con tus propios resultados.
 
@@ -59,7 +59,7 @@ Get-Content -Raw -Encoding UTF8 guia/practica.sql | docker compose exec -T db ps
 ## 5. Hacer un experimento en la pantalla
 
 1. Abre **Inicio** con el modelo listo. Cambia de usuario y compara las tres primeras filas con la tabla. Las pequeñas variaciones de los vectores dependen del modelo y del dispositivo.
-2. Elige **Invitado**. Mientras esté vacío su historial, solo verá la clasificación global. Pide *Un mar de estrellas* y después *Ecos del mañana* en este perfil. Esto deja movimientos en la demo.
+2. Elige **Invitado**. Si sus historiales están vacíos, verá las dos clasificaciones globales. Pide *Un mar de estrellas* y después *Ecos del mañana* en este perfil. Esto deja movimientos en la demo.
 3. Regresa a **Rodolfo**. Verifica que sus afinidades personales son idénticas. Invitado ahora comparte el libro 20 y aporta un voto al 6. El libro 20 pasa a diez préstamos y queda primero en la clasificación global.
 4. Devuelve ambos con **Invitado**. La devolución conserva la historia. Si pides el 20 de nuevo, observa qué conteo aumenta. Busca por palabras o guarda un título y vuelve a comparar.
 
@@ -81,11 +81,22 @@ Elige **Rodolfo**. Con los datos iniciales, observa las dos últimas filas y pul
 | 3 | Porque viste «El umbral del tiempo» | El viaje de la luz |
 | 4 | Porque viste «Python para todos» | Datos que cuentan |
 
-La aplicación ordena por inicio del préstamo descendente y desempata por ID de movimiento descendente. Para cada libro del historial compara sus temas y su descripción con el resto del catálogo. La puntuación combina 65 % de coseno semántico con mínimo cero y 35 % de coseno TF-IDF. Cuando falta el vector se usa TF-IDF. **Libros similares** en la ficha utiliza la misma fórmula. Las filas de inicio excluyen todos los títulos prestados al lector antes de elegir hasta doce resultados positivos por fila.
+La aplicación ordena por inicio del préstamo descendente y desempata por ID de movimiento descendente. Para cada libro del historial compara sus temas y su descripción con el resto del catálogo. La puntuación combina 65 % de coseno semántico con mínimo cero y 35 % de coseno TF-IDF. Cuando falta el vector se usa TF-IDF. **Libros similares** en la ficha utiliza la misma fórmula. Las filas por préstamo excluyen todos los títulos prestados al lector antes de elegir hasta doce resultados positivos por fila.
 
 La API calcula las similitudes de los libros prestados en una sola consulta de pgvector. Si se repite el título, reutiliza los resultados y conserva cada movimiento con su fecha. Las filas sin candidatos se omiten. El botón aparece si existen más de dos filas con resultados. Abrir una ficha por sí solo no genera una fila.
 
-## 7. Consultar la API de la versión 1.2.1
+## 7. Comparar el historial personal con los títulos más buscados
+
+1. En **Invitado**, escribe *Inteligencia artificial* sin pulsar Enter. Comprueba que el reloj conserva el mismo número de búsquedas cuando limpias el campo.
+2. Vuelve a escribir el título y pulsa Enter. Abre su ficha. En **Inicio**, observa el aumento de una unidad en **Los más buscados**. El título se usa como referencia y queda fuera de **Según tus búsquedas**.
+3. Busca *ciencia*. Si devuelve varios libros y ninguno tiene ese título exacto, el primer resultado sirve como referencia personal provisional. Al elegir uno, se usa ese título y el total global aumenta solo para él.
+4. Cambia de perfil. Los conteos globales son los mismos para todos. Cada perfil conserva su historial. Las consultas 4 y 5 de [practica.sql](practica.sql) permiten comparar ambas filas con los datos de PostgreSQL.
+
+El servidor guarda las diez últimas confirmaciones de cada perfil, incluidas las repeticiones y las consultas sin resultados. El reloj permite repetirlas y borrarlas. En una base de prueba, confirma once búsquedas y comprueba que la más antigua ha desaparecido. El alta y el recorte se ejecutan en una sola transacción, con un bloqueo por lector. `busquedas_acumuladas` guarda únicamente el ID de libro y la cantidad que salió del historial. La vista `totales_busquedas` combina estos conteos con las consultas vigentes que identificaron un libro. Al borrar el historial se descuentan las aportaciones de las entradas borradas.
+
+Para reproducir la fila personal, usa las referencias distintas de la consulta 4 y omite las nulas. Promedia los vectores de esos títulos como en la sección 2. Ordena por coseno y excluye los títulos de referencia y los que el lector ya pidió. Conserva hasta doce afinidades positivas. Cuando Ollama no está disponible se usa TF-IDF.
+
+## 8. Consultar la API de la versión 1.3.0
 
 ~~~bash
 curl -s http://127.0.0.1:8088/api/lectores/1/para-ti
@@ -96,15 +107,21 @@ curl -sG http://127.0.0.1:8088/api/buscar --data-urlencode 'q=astronomía' --dat
 | Método y ruta | Efecto |
 | --- | --- |
 | GET /api/lectores/{lector}/para-ti | Selección personal, método y número de títulos distintos. Consulta únicamente los préstamos del lector indicado |
-| GET /api/lectores/{lector} | Página con catálogo, perfiles visibles, historial y lista del usuario activo, selecciones generales, filas por préstamo y estado |
+| GET /api/lectores/{lector} | Página con catálogo, perfiles visibles, historial y lista del usuario activo, selecciones generales, filas por préstamo, búsquedas del perfil y estado |
 | GET /api/estado | Estado de Ollama e indexación |
 | GET /api/buscar?q=...&semantica=true | Búsqueda por significado con alternativa textual |
+| POST /api/buscar | Vista previa sin guardar, con texto y modo en el cuerpo |
+| POST /api/lectores/{lector}/busquedas | Confirma la consulta y devuelve `idBusqueda` junto con los resultados. Admite `libro` si se abrió un resultado desde la vista previa |
+| PUT /api/lectores/{lector}/busquedas/{id}/libros/{libro} | Asocia el primer título elegido a una consulta ambigua del mismo lector. Solo admite libros presentes en sus resultados |
+| DELETE /api/lectores/{lector}/busquedas | Borra las consultas actuales del perfil y sus aportaciones a la clasificación |
 | GET /api/libros/{libro}/similares | IDs cercanos por contenido |
 | POST /api/lectores/{lector}/prestamos/{libro} | Alta de préstamo y respuesta con su ID |
 | PATCH /api/lectores/{lector}/prestamos/{prestamo}/devolucion | Devolución con el ID del movimiento |
 | PUT o DELETE /api/lectores/{lector}/guardados/{libro} | Guardar o quitar de Mi lista |
 
-En 1.2.1, `recomendaciones.porPrestamo` contiene las filas ya ordenadas. Cada fila lleva el ID del movimiento (`prestamo`), el ID del título prestado (`origen`), la fecha (`inicio`) y una lista `sugerencias` con `libro` y `puntaje`. El botón de Angular despliega las filas restantes sin hacer consultas adicionales. La ruta `/para-ti` conserva el cálculo del perfil personal.
+En los dos POST de búsqueda el cuerpo JSON admite, por ejemplo, `{"texto":"ciencia","semantica":false}`. La vista previa y la ruta GET de búsqueda son de lectura. En la página del lector, el objeto `busquedas` incluye `limite`, `recientes`, `sugerencias`, `metodo` y `masBuscados`. Cada elemento del ranking contiene `libro` y `cantidad`. En el historial, `libro` identifica qué título suma al conteo y `referencia` indica el que se usa para calcular la afinidad personal.
+
+Desde 1.2.1, `recomendaciones.porPrestamo` contiene las filas ya ordenadas. Cada fila lleva el ID del movimiento (`prestamo`), el ID del título prestado (`origen`), la fecha (`inicio`) y una lista `sugerencias` con `libro` y `puntaje`. El botón de Angular despliega las filas restantes sin hacer consultas adicionales. La ruta `/para-ti` conserva el cálculo del perfil personal.
 
 Al migrar otro cliente desde la versión 1.1, lee `recomendaciones.paraTi` como una lista de objetos con `libro` y `puntaje`. Ahora `comunidad` y `populares` contienen objetos en lugar de ID sueltos. Cada elemento de `comunidad` incluye `libro`, `vecinos` y `votos`. En `populares`, cada elemento incluye `libro` y `prestamos`. En el mismo bloque se incluyen `metodo` y `titulos`. Cuando el historial está vacío, el método es `sin_historial` y ambas listas personalizadas están vacías. La página ya no incluye `similares`. Consúltalo en la ruta de cada ficha.
 

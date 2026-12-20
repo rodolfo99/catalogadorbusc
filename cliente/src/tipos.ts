@@ -40,7 +40,22 @@ export interface Popular {
   libro: number;
   prestamos: number;
 }
+export interface Reciente {
+  id: number;
+  texto: string;
+  semantica: boolean;
+  fecha: string;
+  libro: number | null;
+  referencia: number | null;
+}
 export interface Datos {
+  busquedas: {
+    limite: number;
+    recientes: Reciente[];
+    sugerencias: Sugerencia[];
+    metodo: 'embeddings' | 'tfidf' | 'sin_historial';
+    masBuscados: { libro: number; cantidad: number }[];
+  };
   lectores: { id: number; nombre: string }[];
   libros: Libro[];
   prestamos: Prestamo[];
@@ -56,6 +71,7 @@ export interface Datos {
   estado: Estado;
 }
 export interface Resultado {
+  idBusqueda?: number;
   libros: number[];
   semantica: boolean;
   aviso: string;
@@ -64,7 +80,7 @@ export interface Fila {
   nombre: string;
   ids: number[];
   descripcion: string;
-  icono: 'destello' | 'comunidad' | 'tendencia' | 'vista';
+  icono: 'destello' | 'comunidad' | 'tendencia' | 'vista' | 'buscar' | 'popular';
   porPrestamo?: PorPrestamo;
 }
 export type Seccion = 'Inicio' | 'Explorar' | 'Mi lista' | 'Mis préstamos';

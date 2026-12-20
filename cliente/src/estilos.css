@@ -140,6 +140,7 @@ nav .actual:after {
   font-weight: 800;
 }
 .buscar {
+  position: relative;
   flex: 1;
   margin-left: auto;
   max-width: clamp(290px, 23vw, 440px);
@@ -170,15 +171,6 @@ nav .actual:after {
 .buscar ico {
   width: 18px;
   height: 18px;
-}
-kbd {
-  font:
-    500 13px/19px 'Manrope',
-    sans-serif;
-  border: 1px solid var(--borde);
-  min-width: 20px;
-  text-align: center;
-  border-radius: 5px;
 }
 .perfil {
   position: relative;
@@ -560,7 +552,7 @@ small {
 }
 .puesto {
   position: absolute;
-  top: 8px;
+  bottom: 8px;
   left: 8px;
   padding: 4px 9px;
   background: #17132eef;
@@ -569,6 +561,9 @@ small {
   border-radius: 7px;
   font-size: 15px;
   font-weight: 800;
+}
+.puesto:has(+ .encurso) {
+  bottom: 44px;
 }
 .marcar {
   position: absolute;
@@ -930,7 +925,6 @@ meter::-webkit-meter-bar {
   .buscar {
     max-width: 240px;
   }
-  kbd,
   .elegir ico {
     display: none;
   }
@@ -1328,5 +1322,117 @@ meter::-webkit-meter-bar {
   }
   .mas-prestamos {
     gap: 6px;
+  }
+}
+
+.buscar > button {
+  flex: none;
+  min-width: 24px;
+  min-height: 32px;
+}
+.buscar > button:hover,
+.reloj[aria-expanded='true'] {
+  color: #d0baff;
+}
+.recientes {
+  position: absolute;
+  top: calc(100% + 12px);
+  right: 0;
+  width: max(100%, 355px);
+  max-height: min(530px, 70dvh);
+  overflow-y: auto;
+  padding: 12px;
+  background: #171a25;
+  border: 1px solid var(--borde);
+  border-radius: 15px;
+  box-shadow: 0 18px 44px #0009;
+  z-index: 20;
+  color: white;
+  font-size: 14px;
+}
+.encabezado-busquedas,
+.confirmacion {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 8px 10px;
+}
+.encabezado-busquedas small {
+  margin-left: auto;
+  color: var(--lila);
+  white-space: nowrap;
+  font-weight: 700;
+}
+.encabezado-busquedas button {
+  padding: 4px;
+  color: var(--muted);
+}
+.recientes p {
+  margin: 3px 8px 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.consulta-guardada {
+  width: 100%;
+  padding: 10px 8px;
+  gap: 12px;
+  border-radius: 9px;
+  justify-content: flex-start;
+}
+.consulta-guardada:hover,
+.consulta-guardada:focus-visible {
+  background: #ffffff0f;
+}
+.consulta-guardada span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.consulta-guardada ico {
+  color: var(--lila);
+}
+.consulta-guardada ico:last-child {
+  width: 14px;
+  margin-left: auto;
+  color: var(--muted);
+}
+.limpiar-historial {
+  width: 100%;
+  padding: 12px 0 4px;
+  border-top: 1px solid var(--borde);
+  margin-top: 7px;
+  color: #c4b5fd;
+  font-size: 13px;
+  font-weight: 700;
+}
+.borrar {
+  padding: 8px 13px;
+  background: #602639;
+  color: #ffd4d9;
+  border-radius: 8px;
+}
+.registro {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 17px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.registro.guardada {
+  color: #b6e8d2;
+}
+@media (max-width: 690px) {
+  .recientes {
+    position: fixed;
+    top: 104px;
+    right: var(--margen);
+    width: calc(100vw - 2 * var(--margen));
+    max-height: calc(100dvh - 122px);
+  }
+  .buscar {
+    gap: 5px;
+    padding: 0 6px;
   }
 }

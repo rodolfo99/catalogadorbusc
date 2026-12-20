@@ -36,13 +36,17 @@ class Biblioteca {
         .list();
   }
 
-  Set<Integer> titulosPrestados(int lector) {
+  void comprobarLector(int lector) {
     boolean visible =
         sql.sql("SELECT EXISTS (SELECT FROM lectores WHERE visible AND id=?)")
             .param(lector)
             .query(Boolean.class)
             .single();
     if (!visible) throw new ResponseStatusException(NOT_FOUND);
+  }
+
+  Set<Integer> titulosPrestados(int lector) {
+    comprobarLector(lector);
     return new TreeSet<>(
         sql.sql("SELECT DISTINCT libro FROM prestamos WHERE lector=?")
             .param(lector)

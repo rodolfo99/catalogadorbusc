@@ -28,8 +28,15 @@ async function api<T>(
   ruta: string,
   method = "GET",
   signal?: AbortSignal,
+  datos?: object,
 ): Promise<T> {
-  const r = await fetch("/api" + ruta, { method, signal, cache: "no-store" });
+  const r = await fetch("/api" + ruta, {
+    method,
+    signal,
+    cache: "no-store",
+    headers: datos ? { "Content-Type": "application/json" } : undefined,
+    body: datos ? JSON.stringify(datos) : undefined,
+  });
   if (!r.ok) {
     const error = await r.json().catch(() => ({}));
     throw new Error(
@@ -66,6 +73,8 @@ export class App implements OnDestroy {
   readonly consulta = signal("");
   readonly buscando = signal(false);
   readonly semantica = signal(false);
+  readonly historialAbierto = signal(false);
+  readonly confirmarBorrado = signal(false);
   readonly resultados = signal<Resultado | null>(null);
   readonly fila = signal<Fila | null>(null);
   readonly mensaje = signal("");
@@ -98,6 +107,14 @@ export class App implements OnDestroy {
   readonly porId = computed(
     () => new Map(this.datos()?.libros.map((l) => [l.id, l])),
   );
+  readonly referencias = computed(() => {
+    const ids = new Set(
+      this.datos()?.busquedas.recientes.map((b) => b.referencia),
+    );
+    return [...ids]
+      .filter((id): id is number => id != null)
+      .map((id) => "«" + this.libro(id).titulo + "»");
+  });
   readonly recomendacion = computed(() => {
     const r = this.datos()?.recomendaciones,
       id = this.ficha()?.id;
@@ -115,8 +132,21 @@ export class App implements OnDestroy {
             puntaje: sugerencia.puntaje,
           }
         : null;
-    return propia || comunidad || popular || motivo
-      ? { propia, comunidad, popular, puesto: indice + 1, motivo }
+    const b = this.datos()!.busquedas;
+    const busqueda = b.sugerencias.find((x) => x.libro === id);
+    const posicion = b.masBuscados.findIndex((x) => x.libro === id);
+    const buscado = b.masBuscados[posicion];
+    return propia || comunidad || popular || motivo || busqueda || buscado
+      ? {
+          propia,
+          comunidad,
+          popular,
+          puesto: indice + 1,
+          motivo,
+          busqueda,
+          buscado,
+          ranking: posicion + 1,
+        }
       : null;
   });
   readonly filas = computed(() => {
@@ -145,11 +175,31 @@ export class App implements OnDestroy {
         nombre: "Los más prestados",
         descripcion: r.titulos
           ? "En toda la biblioteca. Cada préstamo cuenta, incluso si se repite el título."
-          : "En toda la biblioteca. Pide tu primer libro para recibir recomendaciones personales.",
+          : "Pide un libro para ver sugerencias basadas en tus préstamos.",
         icono: "tendencia",
         ids: r.populares.map((x) => x.libro),
       },
     ];
+    const busquedas = this.datos()!.busquedas;
+    const referencias = this.referencias();
+    filas.push(
+      {
+        nombre: "Según tus búsquedas",
+        descripcion:
+          "Por tu interés en " +
+          referencias.slice(0, 2).join(" y ") +
+          (referencias.length > 2 ? ", entre otros títulos." : "."),
+        icono: "buscar",
+        ids: busquedas.sugerencias.map((x) => x.libro),
+      },
+      {
+        nombre: "Los más buscados",
+        descripcion:
+          "Los títulos más buscados por los lectores de la biblioteca.",
+        icono: "popular",
+        ids: busquedas.masBuscados.map((x) => x.libro),
+      },
+    );
     const porPrestamo = this.todasLasFilas()
       ? r.porPrestamo
       : r.porPrestamo.slice(0, 2);
@@ -188,6 +238,7 @@ export class App implements OnDestroy {
   private espera?: number;
   private notificacion?: number;
   private controlador?: AbortController;
+  private resultadoElegido = false;
   private vigilancia = window.setInterval(() => this.comprobar(), 5500);
 
   constructor() {
@@ -256,6 +307,7 @@ export class App implements OnDestroy {
   // Hasta recibir la nueva página se conserva el perfil completo anterior.
   async cambiarPerfil(id: number) {
     this.perfil.set(false);
+    this.cerrarHistorial();
     if (this.ocupado() || this.lector() === id) return;
     this.ocupado.set(true);
     this.cambiando.set(true);
@@ -331,7 +383,27 @@ export class App implements OnDestroy {
   cambiarPortada(salto: number) {
     this.portada.set(((this.portada() - 1 + salto + 3) % 3) + 1);
   }
+  abrirHistorial() {
+    if (!this.consulta().trim()) {
+      this.perfil.set(false);
+      this.historialAbierto.set(true);
+    }
+  }
+  cerrarHistorial() {
+    this.historialAbierto.set(false);
+    this.confirmarBorrado.set(false);
+  }
+  borrarHistorial() {
+    this.cerrarHistorial();
+    return this.modificar(
+      "/busquedas",
+      "DELETE",
+      "Se borró el historial de búsquedas de " + this.nombre() + ".",
+    );
+  }
   limpiar() {
+    this.cerrarHistorial();
+    this.resultadoElegido = false;
     clearTimeout(this.espera);
     this.controlador?.abort();
     this.consulta.set("");
@@ -340,7 +412,8 @@ export class App implements OnDestroy {
     this.semantica.set(false);
     this.genero.set("Todos");
   }
-  buscar(texto: string, semantica = false, demora = 220) {
+  buscar(texto: string, semantica = false, confirmar = true) {
+    if (this.cambiando()) return;
     this.limpiar();
     this.fila.set(null);
     this.consulta.set(texto);
@@ -349,34 +422,74 @@ export class App implements OnDestroy {
     window.scrollTo(0, 0);
     this.semantica.set(semantica);
     this.buscando.set(true);
+    const lector = this.lector();
     const control = (this.controlador = new AbortController());
-    this.espera = window.setTimeout(async () => {
-      try {
-        const resultado = await api<Resultado>(
-          "/buscar?q=" +
-            encodeURIComponent(texto.trim()) +
-            "&semantica=" +
-            semantica,
-          "GET",
-          control.signal,
-        );
-        if (!control.signal.aborted) {
-          this.resultados.set(resultado);
-          this.semantica.set(resultado.semantica);
+    this.espera = window.setTimeout(
+      async () => {
+        try {
+          // La vista previa se cancela al escribir de nuevo. Una consulta confirmada
+          // conserva el lector original aunque el usuario abandone los resultados.
+          const resultado = await api<Resultado>(
+            confirmar ? "/lectores/" + lector + "/busquedas" : "/buscar",
+            "POST",
+            confirmar ? undefined : control.signal,
+            { texto: texto.trim(), semantica },
+          );
+          if (!control.signal.aborted && lector === this.lector()) {
+            this.resultados.set(resultado);
+            this.semantica.set(resultado.semantica);
+          }
+          if (confirmar && lector === this.lector()) void this.cargar();
+        } catch (error) {
+          if (!control.signal.aborted)
+            this.resultados.set({
+              libros: [],
+              semantica: false,
+              aviso:
+                error instanceof Error
+                  ? error.message
+                  : "No se pudo completar la búsqueda.",
+            });
+        } finally {
+          if (!control.signal.aborted) this.buscando.set(false);
         }
-      } catch {
-        if (!control.signal.aborted)
-          this.resultados.set({
-            libros: [],
-            semantica: false,
-            aviso: "No se pudo completar la búsqueda.",
-          });
-      } finally {
-        if (!control.signal.aborted) this.buscando.set(false);
-      }
-    }, demora);
+      },
+      confirmar ? 0 : 220,
+    );
   }
+
+  private async elegirResultado(resultado: Resultado, id: number) {
+    const lector = this.lector();
+    const ruta = "/lectores/" + lector + "/busquedas";
+    this.resultadoElegido = true;
+    try {
+      if (resultado.idBusqueda) {
+        await api(ruta + "/" + resultado.idBusqueda + "/libros/" + id, "PUT");
+      } else {
+        const guardado = await api<Resultado>(ruta, "POST", undefined, {
+          texto: this.consulta().trim(),
+          semantica: false,
+          libro: id,
+        });
+        if (this.resultados() === resultado) this.resultados.set(guardado);
+      }
+      if (lector === this.lector()) await this.cargar();
+    } catch {
+      if (this.resultados() === resultado) {
+        this.resultadoElegido = false;
+        this.notificar("No pudimos guardar la búsqueda.");
+      }
+    }
+  }
+
   ver(id: number, fila?: PorPrestamo) {
+    const resultado = this.resultados();
+    if (
+      !this.dialogo?.nativeElement.open &&
+      !this.resultadoElegido &&
+      resultado?.libros.includes(id)
+    )
+      void this.elegirResultado(resultado, id);
     this.desdePrestamo.set(fila ?? null);
     this.ficha.set(this.libro(id));
     this.abrir();
@@ -454,12 +567,14 @@ export class App implements OnDestroy {
   @HostListener("document:click", ["$event"])
   fuera(e: Event) {
     if (!(e.target as HTMLElement)?.closest(".perfil")) this.perfil.set(false);
+    if (!(e.target as HTMLElement)?.closest(".buscar")) this.cerrarHistorial();
   }
   @HostListener("document:keydown", ["$event"])
   teclas(e: KeyboardEvent) {
     if (this.dialogo?.nativeElement.open) return;
     if (e.key === "Escape") {
-      if (this.perfil()) this.perfil.set(false);
+      if (this.historialAbierto()) this.cerrarHistorial();
+      else if (this.perfil()) this.perfil.set(false);
       else this.limpiar();
     }
     if (

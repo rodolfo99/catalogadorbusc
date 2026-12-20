@@ -47,3 +47,14 @@ GROUP BY l.id, l.titulo ORDER BY sum(a.peso ORDER BY lector) DESC, l.id LIMIT 5;
 SELECT l.id, l.titulo, count(*) AS prestamos
 FROM prestamos p JOIN libros l ON l.id = p.libro
 GROUP BY l.id, l.titulo ORDER BY prestamos DESC, l.id LIMIT 10;
+
+-- 4. Las diez últimas búsquedas confirmadas del perfil y sus títulos de referencia.
+-- Una búsqueda sin resultados queda en el historial con referencia nula.
+SELECT b.id, b.fecha, b.texto, b.semantica, l.titulo AS referencia, b.libro IS NOT NULL AS cuenta
+FROM busquedas b LEFT JOIN libros l ON l.id = coalesce(b.libro,b.resultados[1])
+WHERE b.lector = :lector ORDER BY b.id DESC LIMIT 10;
+
+-- 5. Los más buscados combina el historial vigente con los conteos por libro.
+SELECT t.libro, l.titulo, t.cantidad
+FROM totales_busquedas t JOIN libros l ON l.id = t.libro
+ORDER BY t.cantidad DESC, t.libro LIMIT 10;

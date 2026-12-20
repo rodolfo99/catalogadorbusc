@@ -13,25 +13,79 @@
         </button>
       }
     </nav>
-    <label class="buscar">
-      <ico n="buscar" />
+    <div class="buscar" role="search">
+      <button
+        class="lupa"
+        aria-label="Buscar"
+        title="Buscar"
+        (click)="consulta().trim() ? buscar(consulta(), semantica()) : entrada.focus()"
+      >
+        <ico n="buscar" />
+      </button>
       <input
         #entrada
         type="text"
         autocomplete="off"
         maxlength="200"
+        enterkeyhint="search"
         aria-label="Buscar título, autor o tema"
         placeholder="Buscar título, autor o tema"
         [value]="consulta()"
-        (input)="buscar(entrada.value)"
-        (keydown.enter)="buscar(entrada.value, semantica(), 0)"
+        (focus)="abrirHistorial()"
+        (click)="abrirHistorial()"
+        (input)="buscar(entrada.value, false, false)"
+        (keydown.enter)="buscar(entrada.value, semantica())"
       />
       @if (consulta()) {
         <button (click)="limpiar()" aria-label="Limpiar búsqueda"><ico n="cerrar" /></button>
       } @else {
-        <kbd>/</kbd>
+        <button
+          class="reloj"
+          aria-label="Búsquedas recientes"
+          title="Búsquedas recientes"
+          [attr.aria-expanded]="historialAbierto()"
+          (click)="historialAbierto() ? cerrarHistorial() : abrirHistorial()"
+        >
+          <ico n="reloj" />
+        </button>
       }
-    </label>
+      @if (historialAbierto()) {
+        <section class="recientes" aria-label="Historial de búsquedas">
+          <div class="encabezado-busquedas">
+            <strong>Búsquedas recientes</strong>
+            <small>{{ d.busquedas.recientes.length }} de {{ d.busquedas.limite }}</small>
+            <button aria-label="Cerrar historial" (click)="cerrarHistorial()"><ico n="cerrar" /></button>
+          </div>
+          @if (confirmarBorrado()) {
+            <p>
+              Se borrarán las consultas visibles de {{ nombre() }} y se descontarán de «Los más buscados».
+            </p>
+            <div class="confirmacion">
+              <button class="enlace" (click)="confirmarBorrado.set(false)">Cancelar</button>
+              <button class="borrar" [disabled]="ocupado()" (click)="borrarHistorial()">Sí, borrar</button>
+            </div>
+          } @else {
+            @for (b of d.busquedas.recientes; track b.id) {
+              <button class="consulta-guardada" [title]="b.texto" (click)="buscar(b.texto, b.semantica)">
+                <ico [n]="b.semantica ? 'destello' : 'reloj'" />
+                <span>{{ b.texto }}</span>
+                <ico n="siguiente" />
+              </button>
+            } @empty {
+              <p>
+                Las consultas de {{ nombre() }} aparecerán aquí. Pulsa Enter, usa la lupa o abre un resultado
+                para guardar una búsqueda.
+              </p>
+            }
+            @if (d.busquedas.recientes.length) {
+              <button class="limpiar-historial" (click)="confirmarBorrado.set(true)">
+                Borrar historial de {{ nombre() }}
+              </button>
+            }
+          }
+        </section>
+      }
+    </div>
     <div class="perfil">
       <button
         class="elegir"
@@ -69,7 +123,7 @@
       <button class="abrir" (click)="ver(id, prestamo)" [attr.aria-label]="l.titulo + ' · ' + l.autor">
         <div class="cubierta">
           <img [src]="'arte/' + id + '.webp'" loading="lazy" [alt]="l.titulo" />
-          @if (tipo === "tendencia") {
+          @if (tipo === "tendencia" || tipo === "popular") {
             <span class="puesto">#{{ pos + 1 }}</span>
           }
           @if (activo(id)) {
@@ -78,6 +132,13 @@
         </div>
         <span class="autor">{{ l.autor }}</span>
         @switch (tipo) {
+          @case ("buscar") {
+            <span class="dato">Afinidad {{ d.busquedas.sugerencias[pos].puntaje | number: "1.3-3" }}</span>
+          }
+          @case ("popular") {
+            @let n = d.busquedas.masBuscados[pos].cantidad;
+            <span class="dato">{{ n === 1 ? "1 búsqueda" : n + " búsquedas" }}</span>
+          }
           @case ("vista") {
             <span class="dato">Similitud {{ prestamo.sugerencias[pos].puntaje | number: "1.3-3" }}</span>
           }
@@ -291,13 +352,18 @@
         }
         @if (consulta().trim()) {
           <div class="pestanas">
-            <button [class.elegida]="!semantica()" (click)="buscar(consulta(), false, 0)">
-              Por palabras
-            </button>
-            <button [class.elegida]="semantica()" (click)="buscar(consulta(), true, 0)">
+            <button [class.elegida]="!semantica()" (click)="buscar(consulta(), false)">Por palabras</button>
+            <button [class.elegida]="semantica()" (click)="buscar(consulta(), true)">
               <ico n="destello" />Por significado
             </button>
           </div>
+          @if (!buscando() && resultados()?.idBusqueda) {
+            <p class="registro guardada" role="status">
+              <ico n="listo" /> Búsqueda guardada en el historial de {{ nombre() }}.
+            </p>
+          } @else if (!buscando() && !resultados()?.aviso) {
+            <p class="registro">Pulsa Enter, usa la lupa o abre un resultado para guardar esta búsqueda.</p>
+          }
           @if (resultados()?.aviso) {
             <p class="nota">{{ resultados()?.aviso }}</p>
           }
@@ -377,6 +443,19 @@
         @if (recomendacion(); as r) {
           <details>
             <summary><ico n="destello" />¿Por qué este libro?<ico n="abrir" /></summary>
+            @if (r.busqueda; as b) {
+              <p>
+                <b>Según tus búsquedas.</b> Su afinidad con los libros encontrados en tus consultas recientes
+                es {{ b.puntaje | number: "1.3-3" }}. Usamos
+                {{ d.busquedas.metodo === "embeddings" ? "vectores de Ollama" : "palabras clave (TF-IDF)" }}.
+              </p>
+            }
+            @if (r.buscado; as b) {
+              <p>
+                <b>Los más buscados.</b> Ocupa el puesto {{ r.ranking }} con
+                {{ b.cantidad === 1 ? "una búsqueda" : b.cantidad + " búsquedas" }} en la biblioteca.
+              </p>
+            }
             @if (r.motivo; as motivo) {
               <p>
                 <b>Porque viste «{{ motivo.titulo }}».</b> La similitud de este libro con el que pediste
@@ -452,13 +531,26 @@
             Mostramos hasta diez títulos de toda la biblioteca. Cada préstamo cuenta, incluidas las veces que
             se vuelve a pedir un libro. Verás esta fila aunque todavía no tengas historial.
           </p>
+          <h3>Según tus búsquedas</h3>
+          <p>
+            Usamos las últimas {{ d.busquedas.limite }} búsquedas del perfil. Al superar el límite, se elimina
+            la más antigua. Usamos el título identificado o el resultado que abriste. Si la consulta es amplia
+            y no eliges, usamos el primer resultado. Buscamos libros similares y omitimos los de referencia y
+            los que ya pediste.
+          </p>
+          <h3>Los más buscados</h3>
+          <p>
+            Cada búsqueda confirmada cuenta para un solo libro cuando hay un título exacto, un único resultado
+            o eliges uno. De las búsquedas que superan el límite solo queda el conteo por libro. El reloj del
+            buscador permite consultar, repetir y borrar el historial del perfil.
+          </p>
           <h3>Porque viste…</h3>
           <p>
             Cada préstamo da lugar a una fila de libros similares. Empezamos con los dos más recientes. Si hay
             más, pulsa <b>Ver más recomendaciones</b> para desplegar las demás filas. Incluimos los préstamos
             devueltos y omitimos de las sugerencias todos los títulos que ya pediste.
           </p>
-          <p>Buscar, abrir fichas o guardar en Mi lista deja tus recomendaciones sin cambios.</p>
+          <p>Las búsquedas y los guardados dejan intactas las filas basadas en préstamos.</p>
           @if (motor(); as m) {
             <div class="estado">
               <b>Ollama · {{ m.fase }}</b
