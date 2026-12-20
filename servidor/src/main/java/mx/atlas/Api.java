@@ -12,7 +12,10 @@ class Api {
   private final Biblioteca biblioteca;
   private final Ollama ollama;
 
-  Api(Biblioteca biblioteca, Ollama ollama) {
+  private final Busquedas busquedas;
+
+  Api(Biblioteca biblioteca, Ollama ollama, Busquedas busquedas) {
+    this.busquedas = busquedas;
     this.biblioteca = biblioteca;
     this.ollama = ollama;
   }
@@ -23,7 +26,7 @@ class Api {
       List<Biblioteca.Prestamo> prestamos,
       List<Integer> guardados,
       Motor.Panel recomendaciones,
-      List<Integer> similares,
+      Busquedas.Panel busquedas,
       Ollama.Estado estado) {}
 
   record Busqueda(List<Integer> libros, boolean semantica, String aviso) {}
@@ -40,20 +43,40 @@ class Api {
     if (lectores.stream().noneMatch(l -> l.id() == id))
       throw new ResponseStatusException(HttpStatus.NOT_FOUND);
     var libros = biblioteca.libros();
-    var historial = biblioteca.historiales();
-    var mios = historial.getOrDefault(id, Set.of());
     var prestamos = biblioteca.prestamos(id);
+    var mios = Motor.historial(prestamos);
     var estado = ollama.estado();
-    var motor =
-        new Motor(libros, estado.listo() ? biblioteca.cosenos(mios, estado.modelo()) : Map.of());
+    var perfil = perfilPersonal(libros, mios, estado);
+    var porPrestamo =
+        Motor.porPrestamo(
+            libros,
+            prestamos,
+            mios,
+            estado.listo() ? biblioteca.similitudesPorLibro(mios, estado.modelo()) : Map.of());
     return new Pagina(
         lectores,
         libros,
         prestamos,
         biblioteca.guardados(id),
-        motor.recomendar(id, historial),
-        prestamos.isEmpty() ? List.of() : motor.similares(prestamos.getFirst().libro(), mios),
+        new Motor.Panel(
+            perfil, biblioteca.comunidad(id, mios), biblioteca.populares(), porPrestamo),
+        busquedas.panel(id, libros, mios, estado),
         estado);
+  }
+
+  private Motor.Perfil perfilPersonal(List<Libro> libros, Set<Integer> mios, Ollama.Estado estado) {
+    return Motor.personal(
+        libros,
+        mios,
+        estado.listo() ? biblioteca.similitudesPerfil(mios, estado.modelo()) : Map.of());
+  }
+
+  // Para clientes que solo necesitan la selección personal, sin calcular las otras filas.
+  @GetMapping("/lectores/{id}/para-ti")
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  Motor.Perfil personal(@PathVariable int id) {
+    var mios = biblioteca.titulosPrestados(id);
+    return perfilPersonal(biblioteca.libros(), mios, ollama.estado());
   }
 
   @GetMapping("/libros/{id}/similares")
@@ -62,9 +85,50 @@ class Api {
     if (libros.stream().noneMatch(l -> l.id() == id))
       throw new ResponseStatusException(HttpStatus.NOT_FOUND);
     var estado = ollama.estado();
-    return new Motor(
-            libros, estado.listo() ? biblioteca.cosenos(List.of(id), estado.modelo()) : Map.of())
-        .similares(id, Set.of());
+    return Motor.similares(
+        libros,
+        id,
+        estado.listo() ? biblioteca.similitudesPerfil(Set.of(id), estado.modelo()) : Map.of());
+  }
+
+  record Consulta(String texto, boolean semantica, Integer libro) {}
+
+  record Confirmada(long idBusqueda, List<Integer> libros, boolean semantica, String aviso) {}
+
+  private String validar(String texto) {
+    if (texto == null || texto.length() > 200 || Tfidf.limpio(texto).isEmpty())
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Escribe un título, autor o tema.");
+    return texto.strip().replaceAll("\\s+", " ");
+  }
+
+  // La vista previa, incluso al escribir con pausas, no guarda movimientos.
+  @PostMapping("/buscar")
+  Busqueda vistaPrevia(@RequestBody Consulta consulta) {
+    return buscar(validar(consulta.texto()), consulta.semantica());
+  }
+
+  @PostMapping("/lectores/{lector}/busquedas")
+  @ResponseStatus(HttpStatus.CREATED)
+  Confirmada confirmar(@PathVariable int lector, @RequestBody Consulta consulta) {
+    biblioteca.comprobarLector(lector);
+    var texto = validar(consulta.texto());
+    var resultado = buscar(texto, consulta.semantica());
+    var id =
+        busquedas.registrar(
+            lector, texto, resultado.semantica(), resultado.libros(), consulta.libro());
+    return new Confirmada(id, resultado.libros(), resultado.semantica(), resultado.aviso());
+  }
+
+  @PutMapping("/lectores/{lector}/busquedas/{id}/libros/{libro}")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  void elegir(@PathVariable int lector, @PathVariable long id, @PathVariable int libro) {
+    busquedas.elegir(lector, id, libro);
+  }
+
+  @DeleteMapping("/lectores/{lector}/busquedas")
+  @ResponseStatus(HttpStatus.NO_CONTENT)
+  void borrarBusquedas(@PathVariable int lector) {
+    busquedas.borrar(lector);
   }
 
   @GetMapping("/buscar")

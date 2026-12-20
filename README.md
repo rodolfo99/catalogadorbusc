@@ -1,8 +1,45 @@
-# Lúmina 1.1.0 · Recomendador de libros
+# Lúmina 1.3.0 · Recomendador de libros
 
-Aplicación didáctica en español con 32 libros ficticios, 22 lectores simulados y 143 préstamos de ejemplo. Cuatro perfiles están disponibles en la interfaz. Incluye portadas e ilustraciones originales, fuentes locales y una práctica con los vectores reales del catálogo.
+Aplicación didáctica en español con 32 libros ficticios, 22 lectores simulados, 143 préstamos y 34 búsquedas de ejemplo. Cuatro perfiles están disponibles en la interfaz. Incluye portadas e ilustraciones originales, fuentes locales y una práctica con los vectores reales del catálogo.
 
-![Inicio de Lúmina](guia/inicio.jpg)
+## Recomendaciones de inicio
+
+| Fila de inicio | Cómo se ordena | Qué aparece en cada tarjeta |
+| --- | --- | --- |
+| **Para ti** | Solo los préstamos del usuario activo definen su perfil. Se promedian los vectores de los títulos distintos y se compara cada candidato con el promedio mediante la similitud del coseno. | Afinidad de contenido |
+| **Lectores con gustos similares** | Cada lector con préstamos en común aporta un voto por título, ponderado por la similitud del coseno entre ambos historiales. Se ordena por la suma de los votos. | Cantidad de lectores que aportaron un voto |
+| **Los más prestados** | Los diez títulos con más operaciones de préstamo en toda la biblioteca, incluidas las repeticiones. | Posición y número de préstamos |
+| **Según tus búsquedas** | Se calcula la afinidad con los títulos encontrados en las últimas diez búsquedas del perfil. Se excluyen los libros de referencia y los que ya pediste. | Afinidad de contenido |
+| **Los más buscados** | Los diez títulos que más veces identificaron o eligieron los lectores al buscar. Cada consulta se atribuye como máximo a un título. | Posición y número de búsquedas |
+| **Porque viste «título»** | Una fila por préstamo. Compara el contenido de ese libro con los títulos que aún no pediste. | Similitud con el libro que encabeza la fila |
+
+Las dos primeras filas cuentan una sola vez cada título, conservan los devueltos en el perfil y excluyen de las sugerencias lo que ya pediste. La tercera es idéntica para todos y puede incluir libros que conoces. Los empates se resuelven por ID ascendente. Un mismo libro puede destacar en varias filas. Abre su ficha y despliega **¿Por qué este libro?** para ver cada motivo.
+
+En una instalación nueva, **Invitado** ve **Los más prestados** y **Los más buscados**. Las filas personalizadas aparecen cuando hay sugerencias. Las búsquedas y los guardados dejan intactas las recomendaciones basadas en préstamos.
+
+### Consultar y borrar las últimas diez búsquedas
+
+1. En el buscador, escribe un título, autor o tema. Mientras escribes, obtienes una vista previa. Pulsa **Enter**, la lupa o un resultado para guardar la búsqueda. Elegir **Por significado** o **Por palabras** también confirma la consulta.
+2. Vuelve a **Inicio**. En **Según tus búsquedas** aparecen hasta doce libros afines. Si buscas un tema con muchas coincidencias, abre el resultado que te interesa. Si no eliges uno, se usa el primero como referencia personal.
+3. Con el buscador vacío, pulsa el **reloj** para revisar el historial, repetir una consulta o borrarlas todas con confirmación. El contador indica cuántas de las diez posiciones están ocupadas.
+
+El historial se guarda por perfil en PostgreSQL. Al confirmar la búsqueda 11, se elimina la más antigua. Las repeticiones ocupan una posición cada vez, aunque un mismo título solo participa una vez en el promedio personal. Una búsqueda sin resultados se puede repetir desde el historial y se omite al calcular afinidades y conteos.
+
+**Los más buscados** suma una búsqueda cuando hay un título exacto, un único resultado o un libro elegido. Abrir el resultado tras pulsar Enter cuenta una sola vez. Cuando la búsqueda sale del historial por antigüedad, solo se conserva su aportación al total por libro, sin texto ni lector. Al borrar el historial se descuentan las búsquedas visibles del perfil. Los totales anónimos anteriores permanecen.
+
+Rodolfo, Sofía y Mateo comienzan con dos consultas de ejemplo cada uno. Los demás datos de ejemplo proceden de lectores simulados. Invitado empieza con el historial de búsquedas vacío.
+
+![Historial del buscador con el límite de diez consultas](guia/historial.jpg)
+
+### Ver más recomendaciones
+
+Al final de **Inicio**, las filas **Porque viste…** corresponden a los dos préstamos más recientes que tienen sugerencias. Si hay más, pulsa **Ver más recomendaciones** para desplegar debajo una fila por cada préstamo restante. **Ver menos recomendaciones** vuelve a mostrar solo las dos primeras. Con dos filas o menos, el botón se oculta.
+
+La referencia de cada fila es un préstamo del lector seleccionado, activo o devuelto. Se muestra su fecha. Si pediste dos veces un libro, verás una fila por movimiento con los mismos títulos sugeridos. Al cambiar de perfil se vuelve a la vista inicial. La aplicación no registra visitas a las fichas.
+
+![Inicio con dos filas por préstamo y el botón de expansión](guia/inicio.jpg)
+
+[Ver las filas adicionales de Rodolfo](guia/mas-recomendaciones.jpg)
 
 ## Iniciar y detener Lúmina
 
@@ -16,17 +53,25 @@ Ejecuta los comandos desde la carpeta que contiene `compose.yaml`. En Windows us
 | Comprobar la configuración de CPU | `bash iniciar.sh cpu --validar` | `.\iniciar.bat cpu --validar` |
 | Detener todos los servicios de Lúmina | `bash detener.sh` | `.\detener.bat` |
 
-Los scripts de parada usan [`docker compose stop`](https://docs.docker.com/reference/cli/docker/compose/stop/) para este proyecto. Conservan los contenedores, las listas, los préstamos y los modelos. No necesitas indicar la GPU para detener Lúmina. En Windows, `.\detener.bat` también cierra la instancia de Ollama que abrió Lúmina en modo AMD. Para volver a usar la aplicación, repite el comando de arranque elegido.
+Los scripts de parada usan [`docker compose stop`](https://docs.docker.com/reference/cli/docker/compose/stop/) para este proyecto. Conservan los contenedores, las listas, los préstamos, las búsquedas y los modelos. No necesitas indicar la GPU para detener Lúmina. En Windows, `.\detener.bat` también cierra la instancia de Ollama que abrió Lúmina en modo AMD. Para volver a usar la aplicación, repite el comando de arranque elegido.
 
 **El modo `amd` exige la GPU AMD.** Antes de iniciar la web se genera un vector de prueba y se verifica el uso de la GPU. Si la comprobación falla, el comando devuelve un error. El modo de CPU se elige con `cpu` o ejecutando el script sin argumentos. La GPU acelera la generación de vectores. Spring y PostgreSQL calculan las demás puntuaciones.
+
+### Actualizar desde Lúmina 1.0, 1.1 o 1.2
+
+1. Descomprime la versión 1.3.0 en otra carpeta. Si personalizaste `.env`, copia tu archivo a la nueva carpeta.
+2. En la nueva carpeta ejecuta el arranque habitual, por ejemplo `bash iniciar.sh amd` o `bash iniciar.sh cpu`. El script reconstruye el cliente y el servidor juntos. Vuelve a cargar la página al terminar.
+3. Comprueba **Mis préstamos**. Con el mismo servidor Docker y proyecto Compose `lumina`, se reutilizan los volúmenes de la biblioteca y del modelo. Al arrancar, Spring crea automáticamente las tablas de búsquedas, sus índices y la vista de totales. Los datos de ejemplo de búsquedas se cargan al inicializar la tabla. Los préstamos se consultan directamente, sin vectorizarlos ni volver a entrenar el modelo.
+
+Las dos versiones comparten el mismo proyecto por defecto. Evita borrar los volúmenes si quieres conservar tu historial. La versión 1.3.0 añade el objeto `busquedas` a la respuesta de la página del lector y conserva `recomendaciones.porPrestamo` de la 1.2.1. Consulta la [guía de integración](guia/LABORATORIO.md) si tienes otro cliente.
 
 ### Abrir Lúmina desde otro equipo o celular
 
 El servicio `cliente` publica la web y las rutas `/api` en todas las interfaces IPv4 del equipo (`IP_WEB=0.0.0.0`, puerto `8088`). Desde el mismo equipo abre [Lúmina](http://127.0.0.1:8088). Desde otro dispositivo de la misma red, usa la IP de la computadora que ejecuta Docker. Por ejemplo, si su IPv4 es `192.168.1.25`, abre `http://192.168.1.25:8088`. Si cambia esa dirección, basta con actualizar la URL en el navegador.
 
-**Usa una red de confianza.** La demo carece de autenticación. Quien pueda acceder al puerto web puede cambiar de perfil, ver historiales y registrar préstamos. Para limitar el acceso al equipo local, añade `IP_WEB=127.0.0.1` a tu archivo `.env`. También puedes indicar la IPv4 de una sola interfaz. PostgreSQL y Spring siguen sin puertos publicados directamente. Ollama mantiene su puerto local.
+**Usa una red de confianza.** La demo carece de autenticación. Quien pueda acceder al puerto web puede cambiar de perfil, ver o borrar búsquedas y registrar préstamos. Para limitar el acceso al equipo local, añade `IP_WEB=127.0.0.1` a tu archivo `.env`. También puedes indicar la IPv4 de una sola interfaz. PostgreSQL y Spring siguen sin puertos publicados directamente. Ollama mantiene su puerto local.
 
-Si Lúmina ya está en marcha, conserva tu `.env` y aplica el cambio solo al cliente desde la carpeta del proyecto.
+Si solo cambiaste la IP o el puerto web de una instalación de la misma versión, aplica el cambio al cliente desde la carpeta del proyecto.
 
 ~~~bash
 docker compose up -d --no-deps cliente
@@ -56,9 +101,7 @@ bash iniciar.sh cpu
 
 La configuración predeterminada usa solo el procesador, incluido Ollama. Funciona sin tarjeta gráfica dedicada, sin ROCm y sin NVIDIA Container Toolkit. También puedes usar `docker compose up -d --build` desde esta carpeta.
 
-Si ya usabas Lúmina 1.0.0, conserva tu archivo `.env` si lo personalizaste. Usa el mismo servidor de Docker y el mismo nombre de proyecto (`lumina`). Compose reutiliza los volúmenes de PostgreSQL y Ollama al cambiar de versión o de procesador. Evita borrar los volúmenes si quieres conservar tus préstamos y el modelo.
-
-Abre [la biblioteca](http://127.0.0.1:8088). El servidor solicita al contenedor de Ollama la descarga de **qwen3-embedding:0.6b** (unos 639 MB) y calcula los vectores por lotes de cuatro. Mientras se prepara el modelo puedes usar el buscador por palabras, los préstamos y la recomendación mediante TF-IDF y lectores similares. El navegador actualiza el estado. En el menú del perfil, **Cómo se recomienda** muestra el avance.
+Abre [la biblioteca](http://127.0.0.1:8088). El servidor solicita al contenedor de Ollama la descarga de **qwen3-embedding:0.6b** (unos 639 MB) y calcula los vectores por lotes de cuatro. Mientras se prepara el modelo puedes usar el buscador por palabras, los préstamos y las filas de recomendaciones. Durante ese tiempo las filas de contenido usan el vocabulario de los libros (TF-IDF). El navegador actualiza el estado. En el menú del perfil, **Cómo se recomienda** muestra el avance.
 
 | Servicio | Implementación | Acceso predeterminado |
 | --- | --- | --- |
@@ -71,9 +114,9 @@ La instancia del proyecto usa el **puerto 11435** tanto dentro del contenedor co
 
 ## Cambiar de usuario
 
-En **Inicio**, pulsa **Cambiar usuario** junto al título de la primera fila. En el teléfono, pulsa el icono de dos personas con una flecha. También puedes abrir el menú del perfil en la esquina superior derecha. Elige **Rodolfo**, **Sofía**, **Mateo** o **Invitado**.
+Abre el menú del perfil en la esquina superior derecha de la barra de navegación. En una pantalla pequeña, pulsa el círculo con la inicial del lector. Elige **Rodolfo**, **Sofía**, **Mateo** o **Invitado**.
 
-Se muestra un lector a la vez. Al elegir otro, las filas empiezan desde su primer libro y se actualizan **Mi lista** y **Mis préstamos**. El navegador recuerda la selección al recargar. Cambiar de usuario conserva los historiales. El libro destacado de la parte superior es común a todos los perfiles.
+Se muestra un lector a la vez. Al elegir otro, las filas empiezan desde su primer libro y se actualizan las búsquedas, **Mi lista** y **Mis préstamos**. El navegador recuerda la selección al recargar. Cambiar de usuario conserva los historiales. El libro destacado de la parte superior es común a todos los perfiles.
 
 ## Usar la Radeon de la ROG Flow Z13
 
@@ -115,11 +158,12 @@ El campo `size_vram` debe ser mayor que cero. En la salida de `ollama ps`, la co
 
 ## Recorrido de cinco minutos
 
-1. Abre la ficha de **La memoria del agua** con el perfil Rodolfo y despliega **¿Por qué este libro?**. Observa los votos de lectores y el componente de contenido.
+1. Con los datos iniciales y el modelo listo, busca **Ecos del mañana** en la fila de lectores similares de Rodolfo. Abre **¿Por qué este libro?** para ver su afinidad, los votos de ocho lectores y su posición entre los más prestados.
 2. Pulsa la tecla de barra diagonal para enfocar el buscador. Prueba **Colima**, **Vera Montes** y **aprendizaje automatico**. Explorar admite filtros de género.
 3. Cuando el estado indique **listo**, escribe **machine learning** y pulsa **Por significado**. El modelo busca hasta 12 títulos cercanos, aunque la consulta esté en otro idioma. Compara con **Por palabras**.
-4. Regresa a **Inicio**. En **Cambiar usuario**, elige primero **Sofía**, luego **Mateo** y finalmente **Invitado**. Antes de su primer préstamo muestra los títulos más prestados. El botón + guarda un título en Mi lista y no modifica las recomendaciones.
-5. Pide **Atlas de la noche**, vuelve al inicio y compara **Para ti** con **Porque pediste…**. Abre **Mis préstamos**, devuelve el libro y consulta el historial. Puedes volver a pedirlo. Nunca cuenta dos veces para el mismo lector.
+4. Regresa a **Inicio**. Desde el menú del perfil de la barra superior, elige primero **Sofía**, luego **Mateo** y finalmente **Invitado**. En un perfil vacío se ven los títulos más prestados y los más buscados. El botón + guarda un título en Mi lista y no modifica las recomendaciones.
+5. Con Invitado, pide **Atlas de la noche** y compara las dos filas personalizadas. Devuélvelo en **Mis préstamos** y consulta el historial. Si vuelves a pedirlo, aumentará su conteo global y se añadirá otra fila por préstamo. En el perfil de afinidad el título seguirá contando una sola vez. El destacado de la cabecera se mantiene porque es una selección editorial.
+6. Vuelve a Rodolfo. Con los datos iniciales verás **Porque viste «Un mar de estrellas»** y **Porque viste «Bosque adentro»**. Pulsa **Ver más recomendaciones** para añadir las filas de **El umbral del tiempo** y **Python para todos** sin salir de Inicio.
 
 El botón de préstamo registra una operación de prueba. Cada lector puede tener un préstamo activo por título. Se admiten copias digitales simultáneas entre lectores. El catálogo contiene fichas y portadas, sin textos completos, inventario físico, pagos ni vencimientos.
 
@@ -146,7 +190,7 @@ docker compose down
 
 ## Pruebas
 
-El Dockerfile de Spring ejecuta las cinco pruebas unitarias de MotorTest. Las verificaciones externas opcionales requieren Python 3, sin paquetes adicionales. Cambia el destino con --url si modificaste el puerto web.
+El Dockerfile de Spring ejecuta las dieciséis pruebas unitarias de MotorTest. Las verificaciones externas opcionales requieren Python 3, sin paquetes adicionales. Cambia el destino con --url si modificaste el puerto web.
 
 ~~~bash
 python3 pruebas/verificar.py
@@ -159,13 +203,21 @@ Si elegiste CPU, el siguiente comando hace una búsqueda semántica y confirma q
 python3 pruebas/verificar.py --cpu
 ~~~
 
-La prueba siguiente modifica el perfil Invitado. Guarda y quita un título, comprueba que no pueda duplicarse el préstamo, verifica el rechazo de una devolución desde otro perfil y finalmente lo devuelve. Queda un movimiento en el historial.
+La prueba siguiente modifica el perfil Invitado. Guarda y quita un título, comprueba que no pueda duplicarse el préstamo, verifica el rechazo de una devolución desde otro perfil y finalmente lo devuelve. Comprueba que el préstamo conserva la fila personal de Rodolfo y que ambas cuentas ven el mismo conteo global. Queda un movimiento en el historial.
 
 ~~~bash
 python3 pruebas/verificar.py --ollama --prestamo
 ~~~
 
-También puedes [seguir la práctica de las clases 1 a 10](guia/LABORATORIO.md).
+Para probar el historial y el conteo global, usa la siguiente opción. Confirma una búsqueda en **Invitado**. Si ya tiene diez, reemplaza la más antigua.
+
+~~~bash
+python3 pruebas/verificar.py --busqueda
+~~~
+
+En una base de pruebas con **Invitado** sin búsquedas, `python3 pruebas/verificar.py --limite-busquedas` comprueba el recorte al confirmar la búsqueda número once. Deja diez consultas de prueba y suma una búsqueda al título más popular.
+
+También puedes [reproducir las recomendaciones con Python y SQL](guia/LABORATORIO.md).
 
 ## Dónde está el código
 
@@ -173,11 +225,12 @@ También puedes [seguir la práctica de las clases 1 a 10](guia/LABORATORIO.md).
 | --- | --- |
 | servidor/src/main/resources/schema.sql | Tablas, extensión vector y restricción de préstamo activo |
 | servidor/src/main/resources/data.sql | Catálogo, lectores y movimientos iniciales, con inserciones idempotentes |
-| servidor/src/main/java/mx/atlas/Api.java | API REST y composición de la página |
-| servidor/src/main/java/mx/atlas/Biblioteca.java | Consultas parametrizadas, pgvector y movimientos |
+| servidor/src/main/java/mx/atlas/Api.java | API REST y composición de la página y filas por préstamo |
+| servidor/src/main/java/mx/atlas/Biblioteca.java | Préstamos por lector, promedio con pgvector, votos y conteo global |
+| servidor/src/main/java/mx/atlas/Busquedas.java | Historial de diez consultas por lector, recomendaciones por contenido y conteos por título |
 | servidor/src/main/java/mx/atlas/Tfidf.java | Vocabulario, IDF suavizado y normalización |
 | servidor/src/main/java/mx/atlas/Ollama.java | Descarga, generación de vectores y reintentos |
-| servidor/src/main/java/mx/atlas/Motor.java | Historial binario, vecinos, contenido y orden final |
+| servidor/src/main/java/mx/atlas/Motor.java | Títulos distintos, afinidad personal y sugerencias de cada préstamo |
 | cliente/src/app.ts | Estado de Angular, búsqueda, préstamos y cambios de perfil |
 | cliente/src/app.html y estilos.css | Componentes visuales, carruseles y diálogos |
 | cliente/public/arte | 32 portadas y 3 imágenes panorámicas locales |
@@ -186,6 +239,6 @@ También puedes [seguir la práctica de las clases 1 a 10](guia/LABORATORIO.md).
 
 Este ejemplo independiente trabaja con datos ficticios. No se conecta a SIABUC. Los perfiles son intercambiables y carecen de autenticación. El usuario de base de datos y la clave de demostración son locales. Usa datos sintéticos y evita exponer la demo a Internet. Una instalación con usuarios reales requiere autorización por perfil, minimización del historial y gestión de credenciales y de permisos.
 
-Se validaron las configuraciones de Compose para CPU, AMD ROCm, Vulkan, NVIDIA y Windows con AMD. Se compilaron los proyectos y se probaron juntos Angular, Nginx, Spring, PostgreSQL 17 con pgvector y Ollama en CPU, ejecutando los procesos directamente. También se verificaron descarga automática, indexación, navegación, persistencia y operación sin Ollama. Se comprobó el cambio de los cuatro perfiles en el navegador. Tras la búsqueda semántica, Ollama indicó 100 % CPU y cero bytes de memoria de GPU para el modelo. La parada se comprobó con Compose y un motor Docker simulado. Se verificó el rechazo de un modelo cargado solo en CPU y se simularon respuestas de GPU. Se revisó la sintaxis de los BAT y se ejecutó la lógica de PowerShell con servicios simulados. Quedan por verificar el arranque con Docker real, la ejecución en Windows y la aceleración en hardware AMD.
+En la versión 1.3.0 se validaron las configuraciones de Compose para CPU, AMD ROCm, Vulkan, NVIDIA y Windows con AMD. Se probaron juntos Angular, Nginx, Spring, PostgreSQL 17 con pgvector y Ollama en CPU, ejecutando los procesos directamente. Se comprobaron las tres selecciones originales con cálculos independientes y se contrastaron las filas por préstamo con la similitud de cada libro. Se probó el cambio de perfil, la expansión y la contracción en escritorio y móvil, y la alternativa TF-IDF sin Ollama. Se verificó el límite de diez consultas al registrar la undécima, al confirmar 32 búsquedas concurrentes y al reiniciar los servicios. Quedan por verificar el arranque con el motor Docker, la ejecución en Windows y la aceleración física por GPU.
 
 Las portadas y escenas se crearon para este ejemplo. Las licencias de Manrope y DM Serif Display están en guia. Los pesos del modelo se descargan desde Ollama al iniciar. Consulta la documentación de [Ollama en Docker](https://docs.ollama.com/docker), [embeddings](https://docs.ollama.com/capabilities/embeddings), [Qwen3 Embedding](https://ollama.com/library/qwen3-embedding:0.6b) y [pgvector](https://github.com/pgvector/pgvector).

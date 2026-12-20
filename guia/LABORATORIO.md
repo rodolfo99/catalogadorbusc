@@ -1,81 +1,128 @@
-# Del producto punto a un préstamo
+# Recomendaciones a partir de préstamos y búsquedas
 
-Esta práctica sigue un solo caso. ¿Qué recomienda Lúmina a quien acaba de pedir *Atlas de la noche*? Trabaja desde la carpeta donde se encuentra compose.yaml.
+En esta práctica seguirás al perfil de Rodolfo. El objetivo es reproducir las tres primeras selecciones y comprobar cuál puede cambiar cuando otra persona pide un libro. Los resultados de referencia corresponden a los 143 movimientos iniciales con Qwen3 Embedding en CPU. Si ya usaste la biblioteca, conserva tus datos y compara las fórmulas con tus propios resultados.
 
-[Vista móvil](movil.png) · [Ficha con la explicación de la sugerencia](detalle.png) · [Búsqueda semántica](busqueda.png)
+[Inicio](inicio.jpg) · [Vista móvil](movil.png) · [Explicación en la ficha](detalle.png) · [Búsqueda semántica](busqueda.png)
 
-## 1. Vectores y coseno sin instalar un modelo
+## 1. Calcular el perfil con Python
 
-El archivo vectores.csv contiene una captura de los 32 vectores que generó Qwen3 Embedding durante las pruebas. Cada fila incluye el ID, el título, el modelo y 1,024 números. La app genera sus propios vectores al arrancar y no lee el CSV. El archivo sirve para estudiar la fórmula incluso sin Docker ni conexión a Internet.
+Los títulos iniciales de Rodolfo son *Python para todos* (10), *Bosque adentro* (16), *El umbral del tiempo* (17) y *Un mar de estrellas* (20). Cada uno tiene un vector de 1,024 coordenadas. Para formar el perfil, promedia los cuatro valores de la primera posición, luego los cuatro de la segunda y así sucesivamente. El resultado sigue teniendo 1,024 coordenadas.
+
+Ejecuta estos comandos en la carpeta del proyecto con Python 3. El archivo `guia/vectores.csv` conserva una muestra de los vectores reales de los 32 títulos. Los comandos funcionan sin Docker ni conexión. La aplicación obtiene sus propios vectores de Ollama y los guarda en PostgreSQL.
 
 ~~~bash
+python3 guia/coseno.py 10 16 17 20
+python3 guia/coseno.py 10 16 17 20 20
 python3 guia/coseno.py 1
 ~~~
 
-El script calcula el producto punto, divide entre las dos magnitudes y ordena todos los libros excepto el de referencia. Para la captura incluida, los dos primeros son *Un mar de estrellas* (0.5603) y *El primer telescopio* (0.5341). Explora también los títulos 9 y 18. Las puntuaciones expresan parecido, no probabilidades.
+Los dos primeros comandos producen el mismo perfil porque los títulos repetidos cuentan una sola vez. El tercero simula a un lector que solo pidió *Atlas de la noche*.
 
-## 2. Comparar palabras, significado y SQL
+## 2. Reproducir «Para ti»
 
-En la app, pide una búsqueda de **aprendizaje automático** por palabras y por significado. El primer modo ignora las tildes y busca todas las partes de la consulta en el título, autor, género, temas o resumen. El segundo convierte la consulta en un vector nuevo. PostgreSQL ordena por distancia del coseno. Un título sin las palabras exactas puede aparecer entre los resultados cercanos.
+Para cada libro que el lector aún no pidió, divide el producto punto de su vector y el perfil entre el producto de sus magnitudes. Ese coseno ordena las sugerencias de mayor a menor. Con los cuatro títulos de Rodolfo obtendrás aproximadamente los siguientes resultados.
 
-Con el índice completo, ejecuta estas consultas de lectura.
+| Libro | Similitud con el perfil |
+| --- | ---: |
+| Atlas de la noche | 0.5883 |
+| El viaje de la luz | 0.5390 |
+| Cosmos en miniatura | 0.5373 |
+
+En `Biblioteca.java`, el método `similitudesPerfil` usa `avg(embedding)` y `1 - (embedding <=> centro)` con pgvector. En `Motor.java`, el método `personal` excluye lo que ya pediste, descarta similitudes no positivas y desempata por ID. Un valor más alto indica mayor parecido con el perfil.
+
+Si los vectores se están preparando o el modelo está desconectado, `Tfidf.java` representa las fichas por palabras de título, género, temas y resumen. Pondera la frecuencia de cada palabra con `1 + ln((1 + N) / (1 + DF))`, donde N es el total de fichas y DF el número de fichas con esa palabra. Normaliza los vectores y calcula el coseno con el promedio del mismo historial personal. El método de la respuesta cambia entre `tfidf` y `embeddings`.
+
+## 3. Reconstruir «Lectores con gustos similares»
+
+Cada lector se representa con un vector binario. Un 1 significa que pidió ese título al menos una vez. El coseno entre dos lectores es el número de títulos en común dividido entre la raíz del producto de los tamaños de sus historiales distintos.
+
+Imagina que otro lector pidió los libros 10, 20 y 6. Comparte dos de los cuatro títulos de Rodolfo. Su aporte al libro 6 es `2 / √(4 × 3) = 0.5774`. Los libros 10 y 20 se excluyen porque Rodolfo ya los conoce. Si esa persona pide el 6 de nuevo, su voto sigue valiendo lo mismo.
+
+La consulta `comunidad` de `Biblioteca.java` localiza primero a quienes comparten algún libro con el usuario activo. Suma sus aportes por título y envía al cliente solo los resultados agregados. En el conjunto inicial, *Ecos del mañana* recibe 2.5178 puntos de ocho lectores y *La memoria del agua* recibe 2.3469 de siete. La tarjeta muestra cuántos votaron. La ficha explica la suma ponderada, que determina el orden.
+
+## 4. Comprobar «Los más prestados»
+
+Agrupa todos los movimientos por libro y cuenta las filas con `COUNT(*)`. Se conservan los diez primeros, con el ID como desempate. *El umbral del tiempo* (17) y *Un mar de estrellas* (20) empatan con nueve préstamos. El 17 aparece primero. Rodolfo ya pidió ambos, así que en la pantalla de inicio solo aparecerán en la clasificación global.
+
+En el menú de perfil comprueba que el motor esté **listo** y ejecuta la práctica desde Bash. Las consultas son de lectura. Cambia el valor de `lector` al principio de `guia/practica.sql` para repetirlas con otro perfil.
 
 ~~~bash
 docker compose exec -T db psql -U lumina -d lumina -v ON_ERROR_STOP=1 < guia/practica.sql
 ~~~
 
-La segunda consulta usa **1 − distancia del coseno** y puede compararse con el script de Python. La instalación local puede producir pequeñas variaciones. La fila de similares en la ficha además combina el resultado con palabras de la descripción.
+También puedes usar PowerShell.
 
-## 3. Leer la fórmula dentro del código
+~~~powershell
+Get-Content -Raw -Encoding UTF8 guia/practica.sql | docker compose exec -T db psql -U lumina -d lumina -v ON_ERROR_STOP=1
+~~~
 
-Abre Tfidf.java y Motor.java. Cada ficha se procesa con título, género, temas y resumen. La frecuencia de cada palabra se multiplica por su IDF, calculado como 1 + ln((1 + N) / (1 + DF)). Después de normalizar cada vector, el producto punto entre dos fichas corresponde al coseno.
+## 5. Hacer un experimento en la pantalla
 
-Para cada candidato que el lector aún no ha pedido, se busca su mejor coincidencia entre los préstamos previos.
+1. Abre **Inicio** con el modelo listo. Cambia de usuario y compara las tres primeras filas con la tabla. Las pequeñas variaciones de los vectores dependen del modelo y del dispositivo.
+2. Elige **Invitado**. Si sus historiales están vacíos, verá las dos clasificaciones globales. Pide *Un mar de estrellas* y después *Ecos del mañana* en este perfil. Esto deja movimientos en la demo.
+3. Regresa a **Rodolfo**. Verifica que sus afinidades personales son idénticas. Invitado ahora comparte el libro 20 y aporta un voto al 6. El libro 20 pasa a diez préstamos y queda primero en la clasificación global.
+4. Devuelve ambos con **Invitado**. La devolución conserva la historia. Si pides el 20 de nuevo, observa qué conteo aumenta. Busca por palabras o guarda un título y vuelve a comparar.
 
-- Con el modelo listo, contenido = 0.35 × coseno TF-IDF + 0.65 × máximo(0, coseno semántico).
-- Sin el modelo, contenido = coseno TF-IDF.
-- Sin préstamos previos, se ordena por número de lectores distintos que pidieron cada título.
+| Perfil inicial | Para ti | Lectores con gustos similares | Los más prestados |
+| --- | --- | --- | --- |
+| Rodolfo | Atlas de la noche | Ecos del mañana | El umbral del tiempo |
+| Sofía | El color del tiempo | El archivo de las sombras | El umbral del tiempo |
+| Mateo | Ética y algoritmos | Ética y algoritmos | El umbral del tiempo |
+| Invitado | Sin historial | Sin coincidencias | El umbral del tiempo |
 
-La búsqueda libre usa la consulta que escribes. La recomendación usa tu historial. Por eso las listas pueden ser diferentes.
+## 6. Desplegar una fila por préstamo
 
-## 4. Reconstruir los votos de lectores
+Elige **Rodolfo**. Con los datos iniciales, observa las dos últimas filas y pulsa **Ver más recomendaciones**. La misma pantalla se amplía con otros dos préstamos. Puedes consultar [la captura del resultado](mas-recomendaciones.jpg).
 
-El historial se convierte en un conjunto de IDs. Una devolución o una renovación no añade más votos. Para cada vecino se calcula el tamaño de la intersección dividido entre la raíz del producto de los tamaños de ambos historiales.
+| Orden del préstamo | Encabezado | Primera sugerencia con el modelo listo |
+| --- | --- | --- |
+| 1 | Porque viste «Un mar de estrellas» | Los días del sol |
+| 2 | Porque viste «Bosque adentro» | La ruta del jaguar |
+| 3 | Porque viste «El umbral del tiempo» | El viaje de la luz |
+| 4 | Porque viste «Python para todos» | Datos que cuentan |
 
-El ejemplo pequeño de la clase está en MotorTest.java. Rodolfo pidió dos libros. Carlos y María pidieron los mismos dos y uno adicional sobre redes neuronales. Su similitud individual con Rodolfo es 2 / √6 = 0.8165. El libro adicional recibe dos votos que suman 1.633. Pedro aporta 0.500 al libro de Java.
+La aplicación ordena por inicio del préstamo descendente y desempata por ID de movimiento descendente. Para cada libro del historial compara sus temas y su descripción con el resto del catálogo. La puntuación combina 65 % de coseno semántico con mínimo cero y 35 % de coseno TF-IDF. Cuando falta el vector se usa TF-IDF. **Libros similares** en la ficha utiliza la misma fórmula. Las filas por préstamo excluyen todos los títulos prestados al lector antes de elegir hasta doce resultados positivos por fila.
 
-La última consulta de practica.sql aplica el mismo cálculo al catálogo completo. Para el perfil inicial de Rodolfo, *Ecos del mañana* recibe unos 2.5178 votos ponderados y *La memoria del agua* unos 2.3469. Los valores cambian al registrar nuevos préstamos.
+La API calcula las similitudes de los libros prestados en una sola consulta de pgvector. Si se repite el título, reutiliza los resultados y conserva cada movimiento con su fecha. Las filas sin candidatos se omiten. El botón aparece si existen más de dos filas con resultados. Abrir una ficha por sí solo no genera una fila.
 
-## 5. Explicar la fila «Para ti»
+## 7. Comparar el historial personal con los títulos más buscados
 
-Los votos de cada candidato se dividen entre la mayor suma de votos. La puntuación final se calcula con 55 % de este valor normalizado y 45 % de contenido. Si no hay votos se usa solo el contenido. Los pesos son decisiones didácticas ajustables en Motor.java.
+1. En **Invitado**, escribe *Inteligencia artificial* sin pulsar Enter. Comprueba que el reloj conserva el mismo número de búsquedas cuando limpias el campo.
+2. Vuelve a escribir el título y pulsa Enter. Abre su ficha. En **Inicio**, observa el aumento de una unidad en **Los más buscados**. El título se usa como referencia y queda fuera de **Según tus búsquedas**.
+3. Busca *ciencia*. Si devuelve varios libros y ninguno tiene ese título exacto, el primer resultado sirve como referencia personal provisional. Al elegir uno, se usa ese título y el total global aumenta solo para él.
+4. Cambia de perfil. Los conteos globales son los mismos para todos. Cada perfil conserva su historial. Las consultas 4 y 5 de [practica.sql](practica.sql) permiten comparar ambas filas con los datos de PostgreSQL.
 
-En una ejecución de referencia, *La memoria del agua* tiene 0.9321 en lectores y 0.3935 en contenido. Su puntuación conjunta es aproximadamente 0.6898. Puede superar a un libro con más votos si comparte más contenido con una lectura anterior.
+El servidor guarda las diez últimas confirmaciones de cada perfil, incluidas las repeticiones y las consultas sin resultados. El reloj permite repetirlas y borrarlas. En una base de prueba, confirma once búsquedas y comprueba que la más antigua ha desaparecido. El alta y el recorte se ejecutan en una sola transacción, con un bloqueo por lector. `busquedas_acumuladas` guarda únicamente el ID de libro y la cantidad que salió del historial. La vista `totales_busquedas` combina estos conteos con las consultas vigentes que identificaron un libro. Al borrar el historial se descuentan las aportaciones de las entradas borradas.
 
-Abre su ficha y despliega **¿Por qué este libro?**. Cierra la ficha y, en **Cambiar usuario**, pasa de Rodolfo a Sofía y después a Mateo. Anota el primer título de cada selección. En una prueba en CPU con el modelo listo y los datos iniciales, Rodolfo recibió *La memoria del agua*, Sofía recibió *El archivo de las sombras* y Mateo recibió *Ética y algoritmos*. Comprueba el primer título de cada uno en **¿Por qué este libro?**. Los resultados pueden cambiar con otros préstamos, con otro modelo o mientras se calcula el índice.
+Para reproducir la fila personal, usa las referencias distintas de la consulta 4 y omite las nulas. Promedia los vectores de esos títulos como en la sección 2. Ordena por coseno y excluye los títulos de referencia y los que el lector ya pidió. Conserva hasta doce afinidades positivas. Cuando Ollama no está disponible se usa TF-IDF.
 
-Ahora cambia a Invitado. Si aún no tiene historial verás **Lo más prestado**. Pide *Atlas de la noche*. Comprueba que se actualizan las sugerencias, que el libro ya leído sale de las filas personalizadas y que permanece en el historial después de devolverlo. Los destacados son editoriales y pueden permanecer en pantalla.
-
-## 6. Probar la API
+## 8. Consultar la API de la versión 1.3.0
 
 ~~~bash
+curl -s http://127.0.0.1:8088/api/lectores/1/para-ti
 curl -s http://127.0.0.1:8088/api/lectores/1
-curl -s http://127.0.0.1:8088/api/libros/1/similares
 curl -sG http://127.0.0.1:8088/api/buscar --data-urlencode 'q=astronomía' --data 'semantica=true'
 ~~~
 
 | Método y ruta | Efecto |
 | --- | --- |
+| GET /api/lectores/{lector}/para-ti | Selección personal, método y número de títulos distintos. Consulta únicamente los préstamos del lector indicado |
+| GET /api/lectores/{lector} | Página con catálogo, perfiles visibles, historial y lista del usuario activo, selecciones generales, filas por préstamo, búsquedas del perfil y estado |
 | GET /api/estado | Estado de Ollama e indexación |
-| GET /api/lectores/{lector} | Catálogo y recomendaciones del perfil |
 | GET /api/buscar?q=...&semantica=true | Búsqueda por significado con alternativa textual |
+| POST /api/buscar | Vista previa sin guardar, con texto y modo en el cuerpo |
+| POST /api/lectores/{lector}/busquedas | Confirma la consulta y devuelve `idBusqueda` junto con los resultados. Admite `libro` si se abrió un resultado desde la vista previa |
+| PUT /api/lectores/{lector}/busquedas/{id}/libros/{libro} | Asocia el primer título elegido a una consulta ambigua del mismo lector. Solo admite libros presentes en sus resultados |
+| DELETE /api/lectores/{lector}/busquedas | Borra las consultas actuales del perfil y sus aportaciones a la clasificación |
 | GET /api/libros/{libro}/similares | IDs cercanos por contenido |
 | POST /api/lectores/{lector}/prestamos/{libro} | Alta de préstamo y respuesta con su ID |
 | PATCH /api/lectores/{lector}/prestamos/{prestamo}/devolucion | Devolución con el ID del movimiento |
 | PUT o DELETE /api/lectores/{lector}/guardados/{libro} | Guardar o quitar de Mi lista |
 
-## Para profundizar
+En los dos POST de búsqueda el cuerpo JSON admite, por ejemplo, `{"texto":"ciencia","semantica":false}`. La vista previa y la ruta GET de búsqueda son de lectura. En la página del lector, el objeto `busquedas` incluye `limite`, `recientes`, `sugerencias`, `metodo` y `masBuscados`. Cada elemento del ranking contiene `libro` y `cantidad`. En el historial, `libro` identifica qué título suma al conteo y `referencia` indica el que se usa para calcular la afinidad personal.
 
-Cambia la ponderación en Motor.java, actualiza también la explicación en app.html y vuelve a ejecutar el comando de arranque que elegiste, por ejemplo `bash iniciar.sh cpu`. Compara los cinco primeros títulos con los pesos originales. Para decidir qué combinación es mejor, reserva el último préstamo de cada lector y mide cuántas veces el sistema lo encuentra entre los cinco primeros sin verlo al calcular los vecinos.
+Desde 1.2.1, `recomendaciones.porPrestamo` contiene las filas ya ordenadas. Cada fila lleva el ID del movimiento (`prestamo`), el ID del título prestado (`origen`), la fecha (`inicio`) y una lista `sugerencias` con `libro` y `puntaje`. El botón de Angular despliega las filas restantes sin hacer consultas adicionales. La ruta `/para-ti` conserva el cálculo del perfil personal.
 
-Para mantener el ejemplo legible, el cliente recibe el catálogo completo y el servidor calcula coincidencias exactas con pgvector y reconstruye la matriz TF-IDF en memoria. Con un acervo grande convendría paginar, precalcular rasgos y evaluar índices aproximados con una dimensión fija y un mismo modelo.
+Al migrar otro cliente desde la versión 1.1, lee `recomendaciones.paraTi` como una lista de objetos con `libro` y `puntaje`. Ahora `comunidad` y `populares` contienen objetos en lugar de ID sueltos. Cada elemento de `comunidad` incluye `libro`, `vecinos` y `votos`. En `populares`, cada elemento incluye `libro` y `prestamos`. En el mismo bloque se incluyen `metodo` y `titulos`. Cuando el historial está vacío, el método es `sin_historial` y ambas listas personalizadas están vacías. La página ya no incluye `similares`. Consúltalo en la ruta de cada ficha.
+
+La demo usa un catálogo pequeño y comparaciones exactas. Los préstamos se consultan en cada actualización. El sistema calcula los vectores de los libros una vez y los reutiliza mientras se mantengan el contenido y el modelo.

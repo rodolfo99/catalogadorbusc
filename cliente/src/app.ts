@@ -19,6 +19,7 @@ import {
   Fila,
   Libro,
   Prestamo,
+  PorPrestamo,
   Resultado,
   Seccion,
 } from "./tipos";
@@ -27,8 +28,15 @@ async function api<T>(
   ruta: string,
   method = "GET",
   signal?: AbortSignal,
+  datos?: object,
 ): Promise<T> {
-  const r = await fetch("/api" + ruta, { method, signal, cache: "no-store" });
+  const r = await fetch("/api" + ruta, {
+    method,
+    signal,
+    cache: "no-store",
+    headers: datos ? { "Content-Type": "application/json" } : undefined,
+    body: datos ? JSON.stringify(datos) : undefined,
+  });
   if (!r.ok) {
     const error = await r.json().catch(() => ({}));
     throw new Error(
@@ -65,6 +73,8 @@ export class App implements OnDestroy {
   readonly consulta = signal("");
   readonly buscando = signal(false);
   readonly semantica = signal(false);
+  readonly historialAbierto = signal(false);
+  readonly confirmarBorrado = signal(false);
   readonly resultados = signal<Resultado | null>(null);
   readonly fila = signal<Fila | null>(null);
   readonly mensaje = signal("");
@@ -73,6 +83,11 @@ export class App implements OnDestroy {
   readonly cambiando = signal(false);
   readonly ficha = signal<Libro | null>(null);
   readonly afines = signal<number[]>([]);
+  readonly todasLasFilas = signal(false);
+  private readonly desdePrestamo = signal<PorPrestamo | null>(null);
+  private readonly fechaPrestamo = new Intl.DateTimeFormat("es-MX", {
+    dateStyle: "long",
+  });
   readonly modoHistorial = signal(false);
   readonly nombre = computed(
     () =>
@@ -92,57 +107,117 @@ export class App implements OnDestroy {
   readonly porId = computed(
     () => new Map(this.datos()?.libros.map((l) => [l.id, l])),
   );
-  readonly recomendacion = computed(() =>
-    this.datos()?.recomendaciones.paraTi.find(
-      (s) => s.libro === this.ficha()?.id,
-    ),
-  );
+  readonly referencias = computed(() => {
+    const ids = new Set(
+      this.datos()?.busquedas.recientes.map((b) => b.referencia),
+    );
+    return [...ids]
+      .filter((id): id is number => id != null)
+      .map((id) => "«" + this.libro(id).titulo + "»");
+  });
+  readonly recomendacion = computed(() => {
+    const r = this.datos()?.recomendaciones,
+      id = this.ficha()?.id;
+    if (!r || !id) return null;
+    const propia = r.paraTi.find((x) => x.libro === id);
+    const comunidad = r.comunidad.find((x) => x.libro === id);
+    const indice = r.populares.findIndex((x) => x.libro === id);
+    const popular = r.populares[indice];
+    const fila = this.desdePrestamo();
+    const sugerencia = fila?.sugerencias.find((x) => x.libro === id);
+    const motivo =
+      fila && sugerencia
+        ? {
+            titulo: this.libro(fila.origen).titulo,
+            puntaje: sugerencia.puntaje,
+          }
+        : null;
+    const b = this.datos()!.busquedas;
+    const busqueda = b.sugerencias.find((x) => x.libro === id);
+    const posicion = b.masBuscados.findIndex((x) => x.libro === id);
+    const buscado = b.masBuscados[posicion];
+    return propia || comunidad || popular || motivo || busqueda || buscado
+      ? {
+          propia,
+          comunidad,
+          popular,
+          puesto: indice + 1,
+          motivo,
+          busqueda,
+          buscado,
+          ranking: posicion + 1,
+        }
+      : null;
+  });
   readonly filas = computed(() => {
-    const d = this.datos();
-    if (!d) return [];
-    const f: Fila[] = [];
-    const rec = d.recomendaciones;
-    const recientes = d.prestamos;
-    const prestados = new Set(recientes.map((p) => p.libro));
-    const disponibles = d.libros
-      .map((l) => l.id)
-      .filter((id) => !prestados.has(id));
-    const seguidos = rec.paraTi.map((r) => r.libro);
-    if (recientes.length) {
-      f.push({
+    const r = this.datos()?.recomendaciones;
+    if (!r) return [];
+    const historial =
+      r.titulos === 1
+        ? "el título que pediste prestado"
+        : "los " + r.titulos + " títulos que pediste prestados";
+    // Cada fila conserva su orden aunque un libro destaque por varios motivos.
+    const filas: Fila[] = [
+      {
         nombre: "Para ti, " + this.nombre(),
-        ids: seguidos.slice(0, 14),
+        descripcion: "Según el contenido de " + historial + ".",
         icono: "destello",
-      });
-      f.push({
-        nombre:
-          "Porque pediste «" + this.libro(recientes[0].libro).titulo + "»",
-        ids: d.similares,
-        icono: "leer",
-      });
-      // Se da espacio en la tercera fila a sugerencias que aún no se han mostrado arriba.
-      const yaVistos = new Set(seguidos.slice(0, 7));
-      const nuevas = rec.comunidad.filter((i) => !yaVistos.has(i));
-      f.push({
+        ids: r.paraTi.map((x) => x.libro),
+      },
+      {
         nombre: "Lectores con gustos similares",
-        ids: nuevas.length >= 5 ? nuevas : rec.comunidad,
+        descripcion:
+          "Otros libros que pidieron quienes tienen títulos en común contigo.",
         icono: "comunidad",
-      });
-    } else {
-      f.push({
-        nombre: "Lo más prestado",
-        ids: rec.populares.slice(0, 16),
+        ids: r.comunidad.map((x) => x.libro),
+      },
+      {
+        nombre: "Los más prestados",
+        descripcion: r.titulos
+          ? "En toda la biblioteca. Cada préstamo cuenta, incluso si se repite el título."
+          : "Pide un libro para ver sugerencias basadas en tus préstamos.",
         icono: "tendencia",
+        ids: r.populares.map((x) => x.libro),
+      },
+    ];
+    const busquedas = this.datos()!.busquedas;
+    const referencias = this.referencias();
+    filas.push(
+      {
+        nombre: "Según tus búsquedas",
+        descripcion:
+          "Por tu interés en " +
+          referencias.slice(0, 2).join(" y ") +
+          (referencias.length > 2 ? ", entre otros títulos." : "."),
+        icono: "buscar",
+        ids: busquedas.sugerencias.map((x) => x.libro),
+      },
+      {
+        nombre: "Los más buscados",
+        descripcion:
+          "Los títulos más buscados por los lectores de la biblioteca.",
+        icono: "popular",
+        ids: busquedas.masBuscados.map((x) => x.libro),
+      },
+    );
+    const porPrestamo = this.todasLasFilas()
+      ? r.porPrestamo
+      : r.porPrestamo.slice(0, 2);
+    for (const fila of porPrestamo) {
+      const origen = this.libro(fila.origen);
+      filas.push({
+        nombre: "Porque viste «" + origen.titulo + "»",
+        descripcion:
+          "Por tu préstamo del " +
+          this.fechaPrestamo.format(new Date(fila.inicio)) +
+          " · " +
+          origen.genero,
+        icono: "vista",
+        porPrestamo: fila,
+        ids: fila.sugerencias.map((x) => x.libro),
       });
     }
-    f.push({
-      nombre: "Novedades de la biblioteca",
-      icono: "leer",
-      ids: [...disponibles]
-        .sort((a, b) => this.libro(b).anio - this.libro(a).anio || b - a)
-        .slice(0, 12),
-    });
-    return f.filter((f) => f.ids.length);
+    return filas.filter((f) => f.ids.length);
   });
   readonly seleccion = computed(() => {
     const d = this.datos();
@@ -163,6 +238,7 @@ export class App implements OnDestroy {
   private espera?: number;
   private notificacion?: number;
   private controlador?: AbortController;
+  private resultadoElegido = false;
   private vigilancia = window.setInterval(() => this.comprobar(), 5500);
 
   constructor() {
@@ -222,16 +298,16 @@ export class App implements OnDestroy {
       if (this.ocupado()) return;
       if (estado.fase !== this.datos()?.estado.fase) {
         await this.cargar();
-        if (this.ficha()) this.ver(this.ficha()!.id);
+        if (this.ficha()) this.cargarAfines(this.ficha()!.id);
       } else this.motor.set(estado);
     } catch {
       /* Los datos ya visibles se conservan si falla una consulta de estado. */
     }
   }
-  // El mismo cambio se usa desde la cabecera y desde la primera fila.
   // Hasta recibir la nueva página se conserva el perfil completo anterior.
   async cambiarPerfil(id: number) {
     this.perfil.set(false);
+    this.cerrarHistorial();
     if (this.ocupado() || this.lector() === id) return;
     this.ocupado.set(true);
     this.cambiando.set(true);
@@ -241,6 +317,7 @@ export class App implements OnDestroy {
       const pagina = await api<Datos>("/lectores/" + id);
       this.cerrar();
       if (!this.enInicio()) this.ir("Inicio");
+      this.todasLasFilas.set(false);
       this.lector.set(id);
       this.datos.set(pagina);
       this.motor.set(pagina.estado);
@@ -272,12 +349,6 @@ export class App implements OnDestroy {
     }
   }
 
-  seleccionar(control: HTMLSelectElement) {
-    const id = Number(control.value);
-    control.value = String(this.lector());
-    void this.cambiarPerfil(id);
-  }
-
   ir(seccion: Seccion) {
     this.limpiar();
     this.perfil.set(false);
@@ -286,6 +357,13 @@ export class App implements OnDestroy {
     this.modoHistorial.set(false);
     this.genero.set("Todos");
     window.scrollTo(0, 0);
+  }
+  alternarPrestamos(boton: HTMLButtonElement) {
+    this.todasLasFilas.update((v) => !v);
+    if (this.todasLasFilas())
+      afterNextRender(() => boton.scrollIntoView({ block: "start" }), {
+        injector: this.injector,
+      });
   }
   mostrarFila(f: Fila) {
     this.fila.set(f);
@@ -305,7 +383,27 @@ export class App implements OnDestroy {
   cambiarPortada(salto: number) {
     this.portada.set(((this.portada() - 1 + salto + 3) % 3) + 1);
   }
+  abrirHistorial() {
+    if (!this.consulta().trim()) {
+      this.perfil.set(false);
+      this.historialAbierto.set(true);
+    }
+  }
+  cerrarHistorial() {
+    this.historialAbierto.set(false);
+    this.confirmarBorrado.set(false);
+  }
+  borrarHistorial() {
+    this.cerrarHistorial();
+    return this.modificar(
+      "/busquedas",
+      "DELETE",
+      "Se borró el historial de búsquedas de " + this.nombre() + ".",
+    );
+  }
   limpiar() {
+    this.cerrarHistorial();
+    this.resultadoElegido = false;
     clearTimeout(this.espera);
     this.controlador?.abort();
     this.consulta.set("");
@@ -314,7 +412,8 @@ export class App implements OnDestroy {
     this.semantica.set(false);
     this.genero.set("Todos");
   }
-  buscar(texto: string, semantica = false, demora = 220) {
+  buscar(texto: string, semantica = false, confirmar = true) {
+    if (this.cambiando()) return;
     this.limpiar();
     this.fila.set(null);
     this.consulta.set(texto);
@@ -323,37 +422,81 @@ export class App implements OnDestroy {
     window.scrollTo(0, 0);
     this.semantica.set(semantica);
     this.buscando.set(true);
+    const lector = this.lector();
     const control = (this.controlador = new AbortController());
-    this.espera = window.setTimeout(async () => {
-      try {
-        const resultado = await api<Resultado>(
-          "/buscar?q=" +
-            encodeURIComponent(texto.trim()) +
-            "&semantica=" +
-            semantica,
-          "GET",
-          control.signal,
-        );
-        if (!control.signal.aborted) {
-          this.resultados.set(resultado);
-          this.semantica.set(resultado.semantica);
+    this.espera = window.setTimeout(
+      async () => {
+        try {
+          // La vista previa se cancela al escribir de nuevo. Una consulta confirmada
+          // conserva el lector original aunque el usuario abandone los resultados.
+          const resultado = await api<Resultado>(
+            confirmar ? "/lectores/" + lector + "/busquedas" : "/buscar",
+            "POST",
+            confirmar ? undefined : control.signal,
+            { texto: texto.trim(), semantica },
+          );
+          if (!control.signal.aborted && lector === this.lector()) {
+            this.resultados.set(resultado);
+            this.semantica.set(resultado.semantica);
+          }
+          if (confirmar && lector === this.lector()) void this.cargar();
+        } catch (error) {
+          if (!control.signal.aborted)
+            this.resultados.set({
+              libros: [],
+              semantica: false,
+              aviso:
+                error instanceof Error
+                  ? error.message
+                  : "No se pudo completar la búsqueda.",
+            });
+        } finally {
+          if (!control.signal.aborted) this.buscando.set(false);
         }
-      } catch {
-        if (!control.signal.aborted)
-          this.resultados.set({
-            libros: [],
-            semantica: false,
-            aviso: "No se pudo completar la búsqueda.",
-          });
-      } finally {
-        if (!control.signal.aborted) this.buscando.set(false);
-      }
-    }, demora);
+      },
+      confirmar ? 0 : 220,
+    );
   }
-  ver(id: number) {
+
+  private async elegirResultado(resultado: Resultado, id: number) {
+    const lector = this.lector();
+    const ruta = "/lectores/" + lector + "/busquedas";
+    this.resultadoElegido = true;
+    try {
+      if (resultado.idBusqueda) {
+        await api(ruta + "/" + resultado.idBusqueda + "/libros/" + id, "PUT");
+      } else {
+        const guardado = await api<Resultado>(ruta, "POST", undefined, {
+          texto: this.consulta().trim(),
+          semantica: false,
+          libro: id,
+        });
+        if (this.resultados() === resultado) this.resultados.set(guardado);
+      }
+      if (lector === this.lector()) await this.cargar();
+    } catch {
+      if (this.resultados() === resultado) {
+        this.resultadoElegido = false;
+        this.notificar("No pudimos guardar la búsqueda.");
+      }
+    }
+  }
+
+  ver(id: number, fila?: PorPrestamo) {
+    const resultado = this.resultados();
+    if (
+      !this.dialogo?.nativeElement.open &&
+      !this.resultadoElegido &&
+      resultado?.libros.includes(id)
+    )
+      void this.elegirResultado(resultado, id);
+    this.desdePrestamo.set(fila ?? null);
     this.ficha.set(this.libro(id));
-    this.afines.set([]);
     this.abrir();
+    this.cargarAfines(id);
+  }
+  private cargarAfines(id: number) {
+    this.afines.set([]);
     const v = ++this.modificado;
     api<number[]>("/libros/" + id + "/similares")
       .then((ids) => {
@@ -424,12 +567,14 @@ export class App implements OnDestroy {
   @HostListener("document:click", ["$event"])
   fuera(e: Event) {
     if (!(e.target as HTMLElement)?.closest(".perfil")) this.perfil.set(false);
+    if (!(e.target as HTMLElement)?.closest(".buscar")) this.cerrarHistorial();
   }
   @HostListener("document:keydown", ["$event"])
   teclas(e: KeyboardEvent) {
     if (this.dialogo?.nativeElement.open) return;
     if (e.key === "Escape") {
-      if (this.perfil()) this.perfil.set(false);
+      if (this.historialAbierto()) this.cerrarHistorial();
+      else if (this.perfil()) this.perfil.set(false);
       else this.limpiar();
     }
     if (

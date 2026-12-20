@@ -8,8 +8,8 @@ final class Tfidf {
   private static final Set<String> VACIAS =
       Set.of(
           ("un una unos unas en con como de del la las el los que y por lo se es son o su a al"
-               + " entre sus para tras desde le cada donde ha sobre mas sin hasta quien vez muy"
-               + " hay")
+                  + " entre sus para tras desde le cada donde ha sobre mas sin hasta quien vez muy"
+                  + " hay")
               .split(" "));
   private final Map<Integer, Map<String, Double>> vectores = new HashMap<>();
 
@@ -36,8 +36,28 @@ final class Tfidf {
   }
 
   double coseno(int a, int b) {
-    var otro = vectores.get(b);
-    return vectores.get(a).entrySet().stream()
+    return producto(vectores.get(a), vectores.get(b));
+  }
+
+  // Normalizar la suma da la misma dirección que normalizar el promedio.
+  Map<Integer, Double> similitudesPerfil(Set<Integer> mios) {
+    var centro = new HashMap<String, Double>();
+    for (int id : mios) {
+      vectores.get(id).forEach((t, peso) -> centro.merge(t, peso, Double::sum));
+    }
+    double norma = Math.sqrt(producto(centro, centro));
+    if (norma == 0) return Map.of();
+    centro.replaceAll((t, peso) -> peso / norma);
+    var resultado = new HashMap<Integer, Double>();
+    vectores.forEach(
+        (id, v) -> {
+          if (!mios.contains(id)) resultado.put(id, producto(v, centro));
+        });
+    return resultado;
+  }
+
+  private static double producto(Map<String, Double> vector, Map<String, Double> otro) {
+    return vector.entrySet().stream()
         .mapToDouble(p -> p.getValue() * otro.getOrDefault(p.getKey(), 0.0))
         .sum();
   }

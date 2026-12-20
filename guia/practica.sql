@@ -1,31 +1,60 @@
--- Ejecutar en PostgreSQL de Lúmina una vez que el motor indique "listo".
--- Todas las consultas son de lectura.
+-- Ejecutar en psql una vez que el motor indique "listo".
+-- Cambia el ID para estudiar a Sofía (2), Mateo (3) o Invitado (4).
+\set lector 1
 SELECT modelo, vector_dims(embedding) AS dimensiones, count(*) AS libros
 FROM libros GROUP BY modelo, vector_dims(embedding);
 
--- Los cinco libros más próximos a Atlas de la noche por significado.
--- En la interfaz se combina además el parecido de vocabulario.
-SELECT c.id, c.titulo, round((1 - (c.embedding <=> r.embedding))::numeric, 4) AS coseno
-FROM libros r JOIN libros c ON r.modelo = c.modelo AND r.id <> c.id
-WHERE r.id = 1 AND c.embedding IS NOT NULL AND r.embedding IS NOT NULL
-ORDER BY c.embedding <=> r.embedding, c.id
-LIMIT 5;
-
--- Historial de Rodolfo (id 1). La matriz binaria conserva los devueltos.
-SELECT l.titulo, p.inicio, p.devolucion
+-- Historial individual con préstamos activos y devueltos.
+SELECT l.id, l.titulo, p.inicio, p.devolucion
 FROM prestamos p JOIN libros l ON l.id = p.libro
-WHERE p.lector = 1 ORDER BY p.inicio DESC;
+WHERE p.lector = :lector ORDER BY p.inicio DESC, p.id DESC;
 
--- Votos de lectores similares para candidatos que Rodolfo nunca ha pedido.
-WITH m AS (SELECT DISTINCT lector, libro FROM prestamos),
-mios AS (SELECT libro FROM m WHERE lector=1),
-pesos AS (
-  SELECT lector, count(mios.libro)::float8 /
-       sqrt(count(*)::float8 * NULLIF((SELECT count(*) FROM mios),0)) AS peso
-  FROM m LEFT JOIN mios USING(libro) WHERE lector<>1
-  GROUP BY lector HAVING count(mios.libro)>0
+-- 1. Para ti. Solo los títulos distintos del lector definen el promedio.
+WITH mios AS (
+  SELECT DISTINCT libro FROM prestamos WHERE lector = :lector
+), perfil AS (
+  SELECT avg(embedding) AS centro
+  FROM libros WHERE id IN (SELECT libro FROM mios)
+  HAVING count(embedding) = (SELECT count(*) FROM mios)
+), candidatos AS (
+  SELECT l.id, l.titulo, 1 - (l.embedding <=> p.centro) AS afinidad
+  FROM perfil p CROSS JOIN libros l
+  WHERE l.id NOT IN (SELECT libro FROM mios)
 )
-SELECT l.titulo, count(*) AS vecinos, round(sum(p.peso)::numeric,4) AS votos
-FROM pesos p JOIN m USING(lector) JOIN libros l ON m.libro=l.id
-WHERE m.libro NOT IN (SELECT libro FROM mios)
-GROUP BY l.id,l.titulo ORDER BY sum(p.peso) DESC,l.id LIMIT 8;
+SELECT id, titulo, round(afinidad::numeric, 4) AS coseno
+FROM candidatos WHERE afinidad > 0 ORDER BY afinidad DESC, id LIMIT 5;
+
+-- 2. Lectores con gustos similares. Un lector aporta un voto por título.
+WITH mios AS (
+  SELECT DISTINCT libro FROM prestamos WHERE lector = :lector
+), coincidencias AS (
+  SELECT lector, count(DISTINCT libro)::float8 AS comunes
+  FROM prestamos WHERE lector <> :lector AND libro IN (SELECT libro FROM mios)
+  GROUP BY lector
+), pares AS (
+  SELECT DISTINCT p.lector, p.libro, c.comunes
+  FROM coincidencias c JOIN prestamos p USING (lector)
+), aportes AS (
+  SELECT lector, libro, comunes / sqrt((SELECT count(*)::float8 FROM mios)
+    * count(*) OVER (PARTITION BY lector)) AS peso FROM pares
+)
+SELECT l.titulo, count(*) AS vecinos, round(sum(a.peso ORDER BY lector)::numeric, 4) AS votos
+FROM aportes a JOIN libros l ON l.id = a.libro
+WHERE a.libro NOT IN (SELECT libro FROM mios)
+GROUP BY l.id, l.titulo ORDER BY sum(a.peso ORDER BY lector) DESC, l.id LIMIT 5;
+
+-- 3. Los más prestados. Cada movimiento cuenta, aunque se repita un lector.
+SELECT l.id, l.titulo, count(*) AS prestamos
+FROM prestamos p JOIN libros l ON l.id = p.libro
+GROUP BY l.id, l.titulo ORDER BY prestamos DESC, l.id LIMIT 10;
+
+-- 4. Las diez últimas búsquedas confirmadas del perfil y sus títulos de referencia.
+-- Una búsqueda sin resultados queda en el historial con referencia nula.
+SELECT b.id, b.fecha, b.texto, b.semantica, l.titulo AS referencia, b.libro IS NOT NULL AS cuenta
+FROM busquedas b LEFT JOIN libros l ON l.id = coalesce(b.libro,b.resultados[1])
+WHERE b.lector = :lector ORDER BY b.id DESC LIMIT 10;
+
+-- 5. Los más buscados combina el historial vigente con los conteos por libro.
+SELECT t.libro, l.titulo, t.cantidad
+FROM totales_busquedas t JOIN libros l ON l.id = t.libro
+ORDER BY t.cantidad DESC, t.libro LIMIT 10;

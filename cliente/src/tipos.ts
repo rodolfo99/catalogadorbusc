@@ -24,25 +24,54 @@ export interface Estado {
 export interface Sugerencia {
   libro: number;
   puntaje: number;
+}
+export interface PorPrestamo {
+  prestamo: number;
   origen: number;
-  tfidf: number;
-  semantica: number | null;
-  contenido: number;
+  inicio: string;
+  sugerencias: Sugerencia[];
+}
+export interface Comunitaria {
+  libro: number;
   vecinos: number;
   votos: number;
-  colaborativo: number;
-  popularidad: number;
+}
+export interface Popular {
+  libro: number;
+  prestamos: number;
+}
+export interface Reciente {
+  id: number;
+  texto: string;
+  semantica: boolean;
+  fecha: string;
+  libro: number | null;
+  referencia: number | null;
 }
 export interface Datos {
+  busquedas: {
+    limite: number;
+    recientes: Reciente[];
+    sugerencias: Sugerencia[];
+    metodo: 'embeddings' | 'tfidf' | 'sin_historial';
+    masBuscados: { libro: number; cantidad: number }[];
+  };
   lectores: { id: number; nombre: string }[];
   libros: Libro[];
   prestamos: Prestamo[];
   guardados: number[];
-  recomendaciones: { paraTi: Sugerencia[]; comunidad: number[]; populares: number[] };
-  similares: number[];
+  recomendaciones: {
+    paraTi: Sugerencia[];
+    metodo: 'embeddings' | 'tfidf' | 'sin_historial';
+    titulos: number;
+    comunidad: Comunitaria[];
+    populares: Popular[];
+    porPrestamo: PorPrestamo[];
+  };
   estado: Estado;
 }
 export interface Resultado {
+  idBusqueda?: number;
   libros: number[];
   semantica: boolean;
   aviso: string;
@@ -50,6 +79,8 @@ export interface Resultado {
 export interface Fila {
   nombre: string;
   ids: number[];
-  icono: 'destello' | 'leer' | 'comunidad' | 'tendencia';
+  descripcion: string;
+  icono: 'destello' | 'comunidad' | 'tendencia' | 'vista' | 'buscar' | 'popular';
+  porPrestamo?: PorPrestamo;
 }
 export type Seccion = 'Inicio' | 'Explorar' | 'Mi lista' | 'Mis préstamos';
