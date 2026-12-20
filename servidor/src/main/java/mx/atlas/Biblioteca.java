@@ -4,7 +4,6 @@ import static org.springframework.http.HttpStatus.NOT_FOUND;
 
 import java.time.Instant;
 import java.util.*;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 import org.springframework.web.server.ResponseStatusException;
@@ -12,11 +11,9 @@ import org.springframework.web.server.ResponseStatusException;
 @Repository
 class Biblioteca {
   private final JdbcClient sql;
-  private final JdbcTemplate jdbc;
 
-  Biblioteca(JdbcClient sql, JdbcTemplate jdbc) {
+  Biblioteca(JdbcClient sql) {
     this.sql = sql;
-    this.jdbc = jdbc;
   }
 
   record Lector(int id, String nombre) {}
@@ -37,6 +34,20 @@ class Biblioteca {
     return sql.sql("SELECT id,nombre FROM lectores WHERE visible ORDER BY id")
         .query(Lector.class)
         .list();
+  }
+
+  Set<Integer> titulosPrestados(int lector) {
+    boolean visible =
+        sql.sql("SELECT EXISTS (SELECT FROM lectores WHERE visible AND id=?)")
+            .param(lector)
+            .query(Boolean.class)
+            .single();
+    if (!visible) throw new ResponseStatusException(NOT_FOUND);
+    return new TreeSet<>(
+        sql.sql("SELECT DISTINCT libro FROM prestamos WHERE lector=?")
+            .param(lector)
+            .query(Integer.class)
+            .list());
   }
 
   void comprobar(int lector, int libro) {
@@ -108,38 +119,77 @@ class Biblioteca {
     if (n == 0) throw new ResponseStatusException(NOT_FOUND, "Préstamo activo no encontrado.");
   }
 
-  // Matriz binaria dispersa: repetir un préstamo no suma otro voto.
-  Map<Integer, Set<Integer>> historiales() {
-    var mapa = new TreeMap<Integer, Set<Integer>>();
-    jdbc.query(
-        "SELECT DISTINCT lector,libro FROM prestamos",
-        rs -> {
-          mapa.computeIfAbsent(rs.getInt(1), k -> new TreeSet<>()).add(rs.getInt(2));
-        });
-    return mapa;
-  }
-
-  // Comparamos solo los registros de referencia con el catálogo.
-  Map<Integer, Map<Integer, Double>> cosenos(Collection<Integer> referencias, String modelo) {
-    var mapa = new HashMap<Integer, Map<Integer, Double>>();
-    if (referencias.isEmpty()) return mapa;
-    sql.sql(
+  // La lista de ids procede exclusivamente de los préstamos del lector activo.
+  Map<Integer, Double> similitudesPerfil(Set<Integer> mios, String modelo) {
+    if (mios.isEmpty()) return Map.of();
+    return sql.sql(
             """
-            SELECT r.id origen, c.id candidato, 1 - (r.embedding <=> c.embedding) sim
-            FROM libros r JOIN libros c ON c.id<>r.id AND c.modelo=r.modelo
-            WHERE r.id IN (:ids) AND r.modelo=:modelo
-              AND r.embedding IS NOT NULL AND c.embedding IS NOT NULL
+            WITH perfil AS (
+              SELECT avg(embedding) AS centro
+              FROM libros
+              WHERE id IN (:mios) AND modelo=:modelo
+              HAVING count(embedding)=:cantidad
+            )
+            SELECT l.id, 1 - (l.embedding <=> p.centro) AS similitud
+            FROM perfil p CROSS JOIN libros l
+            WHERE l.id NOT IN (:mios) AND l.modelo=:modelo
+              AND l.embedding IS NOT NULL
             """)
-        .param("ids", referencias)
+        .param("mios", mios)
+        .param("cantidad", mios.size())
         .param("modelo", modelo)
         .query(
             rs -> {
-              while (rs.next())
-                mapa.computeIfAbsent(rs.getInt(1), k -> new HashMap<>())
-                    .put(rs.getInt(2), rs.getDouble(3));
-              return 0;
+              var resultado = new HashMap<Integer, Double>();
+              while (rs.next()) resultado.put(rs.getInt(1), rs.getDouble(2));
+              return resultado;
             });
-    return mapa;
+  }
+
+  // Solo participan lectores con algún título en común. El denominador incluye
+  // su historial completo, antes de excluir los títulos que ya conoce el lector.
+  List<Motor.Comunitaria> comunidad(int lector, Set<Integer> mios) {
+    if (mios.isEmpty()) return List.of();
+    return sql.sql(
+            """
+            WITH coincidencias AS (
+              SELECT lector, count(DISTINCT libro)::float8 AS comunes
+              FROM prestamos
+              WHERE lector <> :lector AND libro IN (:mios)
+              GROUP BY lector
+            ), pares AS (
+              SELECT DISTINCT p.lector, p.libro, c.comunes
+              FROM coincidencias c JOIN prestamos p USING (lector)
+            ), aportes AS (
+              SELECT lector, libro, comunes /
+                sqrt(CAST(:cantidad AS float8) * count(*) OVER (PARTITION BY lector)) AS peso
+              FROM pares
+            )
+            SELECT libro, count(*) AS vecinos, sum(peso ORDER BY lector) AS votos
+            FROM aportes
+            WHERE libro NOT IN (:mios)
+            GROUP BY libro
+            ORDER BY votos DESC, libro
+            """)
+        .param("lector", lector)
+        .param("mios", mios)
+        .param("cantidad", mios.size())
+        .query(Motor.Comunitaria.class)
+        .list();
+  }
+
+  // El mismo top para todos. Cada préstamo real cuenta incluso si el libro se devolvió.
+  List<Motor.Popular> populares() {
+    return sql.sql(
+            """
+            SELECT libro, count(*) AS prestamos
+            FROM prestamos
+            GROUP BY libro
+            ORDER BY prestamos DESC, libro
+            LIMIT 10
+            """)
+        .query(Motor.Popular.class)
+        .list();
   }
 
   List<Integer> buscarVector(String vector, String modelo) {

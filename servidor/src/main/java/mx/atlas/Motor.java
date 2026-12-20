@@ -2,123 +2,75 @@ package mx.atlas;
 
 import java.util.*;
 
-// Todas las puntuaciones pertenecen al catálogo de demostración. No son probabilidades.
+// Las tres filas son independientes. Una similitud no representa una probabilidad.
 final class Motor {
-  record Sugerencia(
-      int libro,
-      double puntaje,
-      int origen,
-      double tfidf,
-      Double semantica,
-      double contenido,
-      int vecinos,
-      double votos,
-      double colaborativo,
-      int popularidad) {}
+  record Sugerencia(int libro, double puntaje) {}
 
-  record Panel(List<Sugerencia> paraTi, List<Integer> comunidad, List<Integer> populares) {}
+  record Comunitaria(int libro, long vecinos, double votos) {}
 
-  record Afinidad(int origen, double texto, Double semantica, double valor) {}
+  record Popular(int libro, long prestamos) {}
 
-  private final List<Libro> libros;
-  private final Tfidf tfidf;
-  private final Map<Integer, Map<Integer, Double>> vectores;
+  record Perfil(List<Sugerencia> paraTi, String metodo, int titulos) {}
 
-  Motor(List<Libro> libros, Map<Integer, Map<Integer, Double>> vectores) {
-    this.libros = libros;
-    this.vectores = vectores;
-    tfidf = new Tfidf(libros);
+  record Panel(
+      List<Sugerencia> paraTi,
+      String metodo,
+      int titulos,
+      List<Comunitaria> comunidad,
+      List<Popular> populares) {
+    Panel(Perfil perfil, List<Comunitaria> comunidad, List<Popular> populares) {
+      this(perfil.paraTi(), perfil.metodo(), perfil.titulos(), comunidad, populares);
+    }
   }
 
-  // Coseno de dos vectores binarios: coincidencias / raíz del producto de tamaños.
-  static double coseno(Set<Integer> a, Set<Integer> b) {
-    if (a.isEmpty() || b.isEmpty()) return 0;
-    return a.stream().filter(b::contains).count() / Math.sqrt((double) a.size() * b.size());
+  static Set<Integer> historial(List<Biblioteca.Prestamo> prestamos) {
+    var titulos = new TreeSet<Integer>();
+    for (var p : prestamos) titulos.add(p.libro());
+    return titulos;
   }
 
-  private Afinidad comparar(int origen, int candidato) {
-    double palabras = tfidf.coseno(origen, candidato);
-    Double sem = vectores.getOrDefault(origen, Map.of()).get(candidato);
-    double valor = sem == null ? palabras : 0.35 * palabras + 0.65 * Math.max(0, sem);
-    return new Afinidad(origen, palabras, sem, valor);
+  // Esta función desconoce los votos de vecinos y la popularidad del catálogo.
+  static Perfil personal(List<Libro> libros, Set<Integer> mios, Map<Integer, Double> semantica) {
+    if (mios.isEmpty()) return new Perfil(List.of(), "sin_historial", 0);
+    boolean completo =
+        !semantica.isEmpty()
+            && libros.stream()
+                .filter(l -> !mios.contains(l.id()))
+                .allMatch(l -> Double.isFinite(semantica.getOrDefault(l.id(), Double.NaN)));
+    var cosenos = completo ? semantica : new Tfidf(libros).similitudesPerfil(mios);
+    var candidatos =
+        libros.stream()
+            .filter(l -> !mios.contains(l.id()))
+            .map(l -> new Sugerencia(l.id(), Math.min(1.0, cosenos.getOrDefault(l.id(), 0.0))))
+            .filter(s -> s.puntaje() > 0)
+            .sorted(
+                Comparator.comparingDouble(Sugerencia::puntaje)
+                    .reversed()
+                    .thenComparingInt(Sugerencia::libro))
+            .toList();
+    return new Perfil(candidatos, completo ? "embeddings" : "tfidf", mios.size());
   }
 
-  List<Integer> similares(int origen, Set<Integer> excluir) {
+  // La ficha compara dos libros sin usar el historial del lector.
+  static List<Integer> similares(List<Libro> libros, int origen, Map<Integer, Double> semantica) {
+    var texto = new Tfidf(libros);
     return libros.stream()
-        .filter(l -> l.id() != origen && !excluir.contains(l.id()))
-        .map(l -> Map.entry(l.id(), comparar(origen, l.id()).valor()))
-        .filter(e -> e.getValue() > 0)
-        .sorted(Map.Entry.<Integer, Double>comparingByValue().reversed())
-        .map(Map.Entry::getKey)
+        .filter(l -> l.id() != origen)
+        .map(
+            l -> {
+              double palabras = texto.coseno(origen, l.id());
+              Double vector = semantica.get(l.id());
+              double afinidad =
+                  vector == null ? palabras : 0.35 * palabras + 0.65 * Math.max(0, vector);
+              return new Sugerencia(l.id(), afinidad);
+            })
+        .filter(s -> s.puntaje() > 0)
+        .sorted(
+            Comparator.comparingDouble(Sugerencia::puntaje)
+                .reversed()
+                .thenComparingInt(Sugerencia::libro))
+        .map(Sugerencia::libro)
         .limit(12)
         .toList();
-  }
-
-  Panel recomendar(int lector, Map<Integer, Set<Integer>> historiales) {
-    Set<Integer> mios = historiales.getOrDefault(lector, Set.of());
-    Map<Integer, Double> votos = new HashMap<>();
-    Map<Integer, Integer> vecinos = new HashMap<>(), popularidad = new HashMap<>();
-    for (var otro : historiales.entrySet()) {
-      if (otro.getKey() == lector) continue;
-      double peso = coseno(mios, otro.getValue());
-      for (int id : otro.getValue()) {
-        if (mios.contains(id)) continue;
-        popularidad.merge(id, 1, Integer::sum);
-        if (peso > 0) {
-          votos.merge(id, peso, Double::sum);
-          vecinos.merge(id, 1, Integer::sum);
-        }
-      }
-    }
-
-    // Escalamos por el mayor voto acumulado para combinar señales de distinta escala.
-    double max = votos.values().stream().mapToDouble(x -> x).max().orElse(0);
-    var sugerencias = new ArrayList<Sugerencia>();
-    for (var libro : libros) {
-      int id = libro.id();
-      if (mios.contains(id)) continue;
-      var mejor =
-          mios.stream()
-              .map(o -> comparar(o, id))
-              .max(Comparator.comparingDouble(Afinidad::valor))
-              .orElse(new Afinidad(0, 0, null, 0));
-      double suma = votos.getOrDefault(id, 0.0), col = max == 0 ? 0 : suma / max;
-      int pop = popularidad.getOrDefault(id, 0);
-      double total =
-          mios.isEmpty() ? pop : max == 0 ? mejor.valor() : 0.55 * col + 0.45 * mejor.valor();
-      if (total > 0)
-        sugerencias.add(
-            new Sugerencia(
-                id,
-                total,
-                mejor.origen(),
-                mejor.texto(),
-                mejor.semantica(),
-                mejor.valor(),
-                vecinos.getOrDefault(id, 0),
-                suma,
-                col,
-                pop));
-    }
-    sugerencias.sort(
-        Comparator.comparingDouble(Sugerencia::puntaje)
-            .reversed()
-            .thenComparingInt(Sugerencia::libro));
-
-    List<Integer> comunidad =
-        sugerencias.stream()
-            .filter(s -> s.vecinos() > 0)
-            .sorted(Comparator.comparingDouble(Sugerencia::votos).reversed())
-            .map(Sugerencia::libro)
-            .toList();
-    List<Integer> populares =
-        popularidad.entrySet().stream()
-            .sorted(
-                Map.Entry.<Integer, Integer>comparingByValue()
-                    .reversed()
-                    .thenComparing(Map.Entry.comparingByKey()))
-            .map(Map.Entry::getKey)
-            .toList();
-    return new Panel(sugerencias, comunidad, populares);
   }
 }

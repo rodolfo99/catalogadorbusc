@@ -63,17 +63,33 @@
     </div>
   </header>
 
-  <ng-template #tarjeta let-id>
+  <ng-template #tarjeta let-id let-tipo="tipo" let-pos="pos">
     @let l = libro(id);
     <article class="tarjeta">
       <button class="abrir" (click)="ver(id)" [attr.aria-label]="l.titulo + ' · ' + l.autor">
         <div class="cubierta">
           <img [src]="'arte/' + id + '.webp'" loading="lazy" [alt]="l.titulo" />
+          @if (tipo === "tendencia") {
+            <span class="puesto">#{{ pos + 1 }}</span>
+          }
           @if (activo(id)) {
             <span class="encurso"><ico n="leer" /> En préstamo</span>
           }
         </div>
         <span class="autor">{{ l.autor }}</span>
+        @switch (tipo) {
+          @case ("destello") {
+            <span class="dato">Afinidad {{ d.recomendaciones.paraTi[pos].puntaje | number: "1.3-3" }}</span>
+          }
+          @case ("comunidad") {
+            @let n = d.recomendaciones.comunidad[pos].vecinos;
+            <span class="dato">{{ n === 1 ? "1 lector" : n + " lectores" }}</span>
+          }
+          @case ("tendencia") {
+            @let n = d.recomendaciones.populares[pos].prestamos;
+            <span class="dato">{{ n === 1 ? "1 préstamo" : n + " préstamos" }}</span>
+          }
+        }
       </button>
       <button
         class="marcar circulo"
@@ -195,19 +211,20 @@
                 }
               </div>
             </div>
-            @if (primera && !d.prestamos.length) {
-              <p class="nota nota-inicial">
-                {{ nombre() }}, pide tu primer libro para personalizar esta selección.
-              </p>
-            }
+            <p class="nota nota-inicial">{{ f.descripcion }}</p>
             <div class="banda" #banda>
-              @for (id of f.ids; track id) {
-                <ng-container [ngTemplateOutlet]="tarjeta" [ngTemplateOutletContext]="{ $implicit: id }" />
+              @for (id of f.ids; track id; let pos = $index) {
+                <ng-container
+                  [ngTemplateOutlet]="tarjeta"
+                  [ngTemplateOutletContext]="{ $implicit: id, tipo: f.icono, pos: pos }"
+                />
               }
             </div>
           </section>
         } @empty {
-          <div class="vacio">Ya exploraste todo el catálogo. Puedes volver a pedir libros desde Explorar.</div>
+          <div class="vacio">
+            Aún no hay préstamos en la biblioteca. Elige un libro en Explorar para empezar.
+          </div>
         }
       </div>
     } @else if (seccion() === "Mis préstamos" && !consulta().trim()) {
@@ -261,11 +278,18 @@
           <button class="enlace volver" (click)="ir('Inicio')"><ico n="volver" />Volver al inicio</button>
         }
         <h1>
-          {{ consulta().trim() ? "Resultados para “" + consulta().trim() + "”" : (fila()?.nombre ?? seccion()) }}
+          {{
+            consulta().trim() ? "Resultados para “" + consulta().trim() + "”" : (fila()?.nombre ?? seccion())
+          }}
         </h1>
+        @if (fila(); as f) {
+          <p class="nota">{{ f.descripcion }}</p>
+        }
         @if (consulta().trim()) {
           <div class="pestanas">
-            <button [class.elegida]="!semantica()" (click)="buscar(consulta(), false, 0)">Por palabras</button>
+            <button [class.elegida]="!semantica()" (click)="buscar(consulta(), false, 0)">
+              Por palabras
+            </button>
             <button [class.elegida]="semantica()" (click)="buscar(consulta(), true, 0)">
               <ico n="destello" />Por significado
             </button>
@@ -290,8 +314,11 @@
           <div class="vacio" role="status">Buscando libros…</div>
         } @else if (seleccion().length) {
           <div class="grid">
-            @for (id of seleccion(); track id) {
-              <ng-container [ngTemplateOutlet]="tarjeta" [ngTemplateOutletContext]="{ $implicit: id }" />
+            @for (id of seleccion(); track id; let pos = $index) {
+              <ng-container
+                [ngTemplateOutlet]="tarjeta"
+                [ngTemplateOutletContext]="{ $implicit: id, tipo: fila()?.icono, pos: pos }"
+              />
             }
           </div>
         } @else {
@@ -326,7 +353,9 @@
     aria-labelledby="titulo-dialogo"
   >
     <div class="dialogo">
-      <button class="circulo cerrar" (click)="cerrar()" aria-label="Cerrar" autofocus><ico n="cerrar" /></button>
+      <button class="circulo cerrar" (click)="cerrar()" aria-label="Cerrar" autofocus>
+        <ico n="cerrar" />
+      </button>
       @if (ficha(); as l) {
         <div class="detalle">
           <img class="tapa" [src]="'arte/' + l.id + '.webp'" [alt]="l.titulo" />
@@ -344,46 +373,37 @@
         @if (recomendacion(); as r) {
           <details>
             <summary><ico n="destello" />¿Por qué este libro?<ico n="abrir" /></summary>
-            @if (r.origen) {
+            @if (r.propia; as propia) {
               <p>
-                @if (r.contenido > 0) {
-                  Tu préstamo más afín es <b>{{ libro(r.origen).titulo }}</b
-                  >.
-                }
-                @if (r.vecinos === 1) {
-                  Un lector con gustos similares también pidió este libro.
-                } @else if (r.vecinos > 1) {
-                  {{ r.vecinos }} lectores con gustos similares también pidieron este libro.
-                } @else {
-                  La sugerencia se basa en el contenido del catálogo.
-                }
+                <b>Para ti.</b> Comparamos el contenido de este libro con el promedio de tus títulos prestados
+                mediante
+                {{
+                  d.recomendaciones.metodo === "embeddings"
+                    ? "vectores de Ollama"
+                    : "palabras clave (TF-IDF)"
+                }}.
               </p>
               <div class="puntuaciones">
-                <span>Contenido</span><meter min="0" max="1" [value]="r.contenido"></meter
-                ><b>{{ r.contenido | number: "1.3-3" }}</b> <span>Lectores</span
-                ><meter min="0" max="1" [value]="r.colaborativo"></meter
-                ><b>{{ r.colaborativo | number: "1.3-3" }}</b>
+                <span>Similitud del coseno</span
+                ><meter aria-label="Similitud del coseno" min="0" max="1" [value]="propia.puntaje"></meter>
+                <b>{{ propia.puntaje | number: "1.3-3" }}</b>
               </div>
+            }
+            @if (r.comunidad; as c) {
               <p>
-                TF-IDF {{ r.tfidf | number: "1.3-3" }}
-                @if (r.semantica !== null) {
-                  · Coseno semántico {{ r.semantica | number: "1.3-3" }}
-                }
-                · Votos acumulados {{ r.votos | number: "1.3-3" }}.
+                <b>Lectores con gustos similares.</b>
+                {{
+                  c.vecinos === 1
+                    ? "Un lector con préstamos en común pidió este libro."
+                    : c.vecinos + " lectores con préstamos en común pidieron este libro."
+                }}
+                Sus votos suman {{ c.votos | number: "1.3-3" }} al ponderarlos por similitud.
               </p>
+            }
+            @if (r.popular; as x) {
               <p>
-                Puntuación de «Para ti» <b>{{ r.puntaje | number: "1.3-3" }}</b
-                >.
-                @if (d.recomendaciones.comunidad.length) {
-                  Se combina 55 % de lectores y 45 % de contenido.
-                } @else {
-                  Se usa solo el contenido.
-                }
-              </p>
-            } @else {
-              <p>
-                {{ r.popularidad === 1 ? "Un lector pidió" : r.popularidad + " lectores pidieron" }} este título.
-                Con tu primer préstamo empezarán las sugerencias personalizadas.
+                <b>Los más prestados.</b> Ocupa el puesto {{ r.puesto }} de la biblioteca con
+                {{ x.prestamos === 1 ? "un préstamo registrado" : x.prestamos + " préstamos registrados" }}.
               </p>
             }
           </details>
@@ -403,23 +423,26 @@
           <small>Motor de recomendaciones</small>
           <h2 id="titulo-dialogo">Cómo elegimos tus libros</h2>
           <p>
-            Cada título que pides se cuenta una sola vez, incluso si ya lo devolviste. Guardarlo en Mi lista no
-            afecta tus sugerencias.
+            Cada fila se ordena por separado. Un mismo libro puede aparecer en varias por motivos distintos.
           </p>
-          <h3>Lectores con gustos similares · 55 %</h3>
+          <h3>Para ti</h3>
           <p>
-            Comparamos tus préstamos con los de otros lectores mediante la similitud del coseno. Cada uno aporta un
-            voto según el parecido de su historial con el tuyo.
+            Usamos solo los títulos que has pedido prestados, incluidos los que devolviste. Cada título cuenta
+            una vez. Comparamos el promedio de sus vectores con cada libro nuevo mediante la similitud del
+            coseno. Si los vectores de Ollama aún no están listos, usamos las palabras de las fichas (TF-IDF).
           </p>
-          <h3>Contenido del libro · 45 %</h3>
+          <h3>Lectores con gustos similares</h3>
           <p>
-            Buscamos cuál de tus préstamos se parece más a cada libro. Combinamos el vocabulario de las fichas
-            (TF-IDF, 35 %) con su significado (Ollama, 65 %). Si el modelo no está disponible usamos solo TF-IDF.
+            Buscamos lectores que pidieron algunos de los mismos libros que tú. Cuanto más se parecen sus
+            historiales al tuyo, más pesa su voto por cada libro. En ambas filas omitimos los títulos que ya
+            pediste.
           </p>
+          <h3>Los más prestados</h3>
           <p>
-            Sin historial mostramos los más prestados. Si nadie comparte tus préstamos usamos el contenido. Las
-            puntuaciones ordenan los libros y no representan probabilidades.
+            Mostramos hasta diez títulos de toda la biblioteca. Cada préstamo cuenta, incluidas las veces que
+            se vuelve a pedir un libro. Verás esta fila aunque todavía no tengas historial.
           </p>
+          <p>Buscar, abrir fichas o guardar en Mi lista deja las tres selecciones sin cambios.</p>
           @if (motor(); as m) {
             <div class="estado">
               <b>Ollama · {{ m.fase }}</b

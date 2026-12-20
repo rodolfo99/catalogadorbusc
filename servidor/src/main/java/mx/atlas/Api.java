@@ -23,7 +23,6 @@ class Api {
       List<Biblioteca.Prestamo> prestamos,
       List<Integer> guardados,
       Motor.Panel recomendaciones,
-      List<Integer> similares,
       Ollama.Estado estado) {}
 
   record Busqueda(List<Integer> libros, boolean semantica, String aviso) {}
@@ -40,20 +39,32 @@ class Api {
     if (lectores.stream().noneMatch(l -> l.id() == id))
       throw new ResponseStatusException(HttpStatus.NOT_FOUND);
     var libros = biblioteca.libros();
-    var historial = biblioteca.historiales();
-    var mios = historial.getOrDefault(id, Set.of());
     var prestamos = biblioteca.prestamos(id);
+    var mios = Motor.historial(prestamos);
     var estado = ollama.estado();
-    var motor =
-        new Motor(libros, estado.listo() ? biblioteca.cosenos(mios, estado.modelo()) : Map.of());
+    var perfil = perfilPersonal(libros, mios, estado);
     return new Pagina(
         lectores,
         libros,
         prestamos,
         biblioteca.guardados(id),
-        motor.recomendar(id, historial),
-        prestamos.isEmpty() ? List.of() : motor.similares(prestamos.getFirst().libro(), mios),
+        new Motor.Panel(perfil, biblioteca.comunidad(id, mios), biblioteca.populares()),
         estado);
+  }
+
+  private Motor.Perfil perfilPersonal(List<Libro> libros, Set<Integer> mios, Ollama.Estado estado) {
+    return Motor.personal(
+        libros,
+        mios,
+        estado.listo() ? biblioteca.similitudesPerfil(mios, estado.modelo()) : Map.of());
+  }
+
+  // Para clientes que solo necesitan la selección personal, sin calcular las otras filas.
+  @GetMapping("/lectores/{id}/para-ti")
+  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+  Motor.Perfil personal(@PathVariable int id) {
+    var mios = biblioteca.titulosPrestados(id);
+    return perfilPersonal(biblioteca.libros(), mios, ollama.estado());
   }
 
   @GetMapping("/libros/{id}/similares")
@@ -62,9 +73,10 @@ class Api {
     if (libros.stream().noneMatch(l -> l.id() == id))
       throw new ResponseStatusException(HttpStatus.NOT_FOUND);
     var estado = ollama.estado();
-    return new Motor(
-            libros, estado.listo() ? biblioteca.cosenos(List.of(id), estado.modelo()) : Map.of())
-        .similares(id, Set.of());
+    return Motor.similares(
+        libros,
+        id,
+        estado.listo() ? biblioteca.similitudesPerfil(Set.of(id), estado.modelo()) : Map.of());
   }
 
   @GetMapping("/buscar")

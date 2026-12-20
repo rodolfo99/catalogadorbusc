@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS prestamos (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS activo_por_lector ON prestamos(lector,libro) WHERE devolucion IS NULL;
 CREATE INDEX IF NOT EXISTS historial ON prestamos(lector, inicio DESC);
+-- Buscar vecinos por libro y recuperar sus títulos sin recorrer todos los lectores en Java.
+CREATE INDEX IF NOT EXISTS prestamos_libro_lector ON prestamos(libro, lector);
+CREATE INDEX IF NOT EXISTS prestamos_lector_libro ON prestamos(lector, libro);
 CREATE TABLE IF NOT EXISTS guardados (
   lector integer NOT NULL REFERENCES lectores,
   libro integer NOT NULL REFERENCES libros,

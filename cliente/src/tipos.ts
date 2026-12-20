@@ -24,22 +24,28 @@ export interface Estado {
 export interface Sugerencia {
   libro: number;
   puntaje: number;
-  origen: number;
-  tfidf: number;
-  semantica: number | null;
-  contenido: number;
+}
+export interface Comunitaria {
+  libro: number;
   vecinos: number;
   votos: number;
-  colaborativo: number;
-  popularidad: number;
+}
+export interface Popular {
+  libro: number;
+  prestamos: number;
 }
 export interface Datos {
   lectores: { id: number; nombre: string }[];
   libros: Libro[];
   prestamos: Prestamo[];
   guardados: number[];
-  recomendaciones: { paraTi: Sugerencia[]; comunidad: number[]; populares: number[] };
-  similares: number[];
+  recomendaciones: {
+    paraTi: Sugerencia[];
+    metodo: 'embeddings' | 'tfidf' | 'sin_historial';
+    titulos: number;
+    comunidad: Comunitaria[];
+    populares: Popular[];
+  };
   estado: Estado;
 }
 export interface Resultado {
@@ -50,6 +56,7 @@ export interface Resultado {
 export interface Fila {
   nombre: string;
   ids: number[];
-  icono: 'destello' | 'leer' | 'comunidad' | 'tendencia';
+  descripcion: string;
+  icono: 'destello' | 'comunidad' | 'tendencia';
 }
 export type Seccion = 'Inicio' | 'Explorar' | 'Mi lista' | 'Mis préstamos';

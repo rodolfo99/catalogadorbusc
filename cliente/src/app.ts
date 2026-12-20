@@ -92,57 +92,50 @@ export class App implements OnDestroy {
   readonly porId = computed(
     () => new Map(this.datos()?.libros.map((l) => [l.id, l])),
   );
-  readonly recomendacion = computed(() =>
-    this.datos()?.recomendaciones.paraTi.find(
-      (s) => s.libro === this.ficha()?.id,
-    ),
-  );
+  readonly recomendacion = computed(() => {
+    const r = this.datos()?.recomendaciones,
+      id = this.ficha()?.id;
+    if (!r || !id) return null;
+    const propia = r.paraTi.find((x) => x.libro === id);
+    const comunidad = r.comunidad.find((x) => x.libro === id);
+    const indice = r.populares.findIndex((x) => x.libro === id);
+    const popular = r.populares[indice];
+    return propia || comunidad || popular
+      ? { propia, comunidad, popular, puesto: indice + 1 }
+      : null;
+  });
   readonly filas = computed(() => {
-    const d = this.datos();
-    if (!d) return [];
-    const f: Fila[] = [];
-    const rec = d.recomendaciones;
-    const recientes = d.prestamos;
-    const prestados = new Set(recientes.map((p) => p.libro));
-    const disponibles = d.libros
-      .map((l) => l.id)
-      .filter((id) => !prestados.has(id));
-    const seguidos = rec.paraTi.map((r) => r.libro);
-    if (recientes.length) {
-      f.push({
+    const r = this.datos()?.recomendaciones;
+    if (!r) return [];
+    const historial =
+      r.titulos === 1
+        ? "el título que pediste prestado"
+        : "los " + r.titulos + " títulos que pediste prestados";
+    // Cada fila conserva su orden aunque un libro destaque por varios motivos.
+    const filas: Fila[] = [
+      {
         nombre: "Para ti, " + this.nombre(),
-        ids: seguidos.slice(0, 14),
+        descripcion: "Según el contenido de " + historial + ".",
         icono: "destello",
-      });
-      f.push({
-        nombre:
-          "Porque pediste «" + this.libro(recientes[0].libro).titulo + "»",
-        ids: d.similares,
-        icono: "leer",
-      });
-      // Se da espacio en la tercera fila a sugerencias que aún no se han mostrado arriba.
-      const yaVistos = new Set(seguidos.slice(0, 7));
-      const nuevas = rec.comunidad.filter((i) => !yaVistos.has(i));
-      f.push({
+        ids: r.paraTi.map((x) => x.libro),
+      },
+      {
         nombre: "Lectores con gustos similares",
-        ids: nuevas.length >= 5 ? nuevas : rec.comunidad,
+        descripcion:
+          "Otros libros que pidieron quienes tienen títulos en común contigo.",
         icono: "comunidad",
-      });
-    } else {
-      f.push({
-        nombre: "Lo más prestado",
-        ids: rec.populares.slice(0, 16),
+        ids: r.comunidad.map((x) => x.libro),
+      },
+      {
+        nombre: "Los más prestados",
+        descripcion: r.titulos
+          ? "En toda la biblioteca. Cada préstamo cuenta, incluso si se repite el título."
+          : "En toda la biblioteca. Pide tu primer libro para recibir recomendaciones personales.",
         icono: "tendencia",
-      });
-    }
-    f.push({
-      nombre: "Novedades de la biblioteca",
-      icono: "leer",
-      ids: [...disponibles]
-        .sort((a, b) => this.libro(b).anio - this.libro(a).anio || b - a)
-        .slice(0, 12),
-    });
-    return f.filter((f) => f.ids.length);
+        ids: r.populares.map((x) => x.libro),
+      },
+    ];
+    return filas.filter((f) => f.ids.length);
   });
   readonly seleccion = computed(() => {
     const d = this.datos();

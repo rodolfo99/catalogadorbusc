@@ -30,18 +30,42 @@ datos = api('lectores/1')
 assert len(datos['libros']) == 32 and len(datos['lectores']) == 4
 assert {l['id'] for l in datos['lectores']} == {1, 2, 3, 4}
 titulos = {l['id']: l['titulo'] for l in datos['libros']}
+top = datos['recomendaciones']['populares']
+assert len(top) <= 10 and all(x['prestamos'] > 0 for x in top)
+assert top == sorted(top, key=lambda x: (-x['prestamos'], x['libro']))
+
 for lector in datos['lectores']:
-    pagina = api(f"lectores/{lector['id']}")
+    ruta = f"lectores/{lector['id']}"
+    pagina = api(ruta)
     leidos = {p['libro'] for p in pagina['prestamos']}
-    sugerencias = pagina['recomendaciones']
-    ids = [s['libro'] for s in sugerencias['paraTi']] if leidos else sugerencias['populares']
-    assert leidos.isdisjoint(ids) and len(ids) == len(set(ids))
-    assert set(ids) <= titulos.keys()
-    print(lector['nombre'], '·', ', '.join(titulos[i] for i in ids[:3]) or 'Sin sugerencias pendientes')
+    rec = pagina['recomendaciones']
+    assert rec['titulos'] == len(leidos) and rec['populares'] == top
+    personal = api(ruta + '/para-ti')
+    # Si justo terminó la indexación, repite la comparación con el nuevo método.
+    if personal['metodo'] != rec['metodo']:
+        rec = api(ruta)['recomendaciones']
+    assert personal == {k: rec[k] for k in ('paraTi', 'titulos', 'metodo')}
+    if not leidos:
+        assert rec['metodo'] == 'sin_historial' and not rec['paraTi'] and not rec['comunidad']
+    elif args.ollama or args.cpu:
+        assert rec['metodo'] == 'embeddings' or len(leidos) == len(titulos)
+    assert all(0 < x['puntaje'] <= 1 for x in rec['paraTi'])
+    assert all(0 < x['votos'] <= x['vecinos'] for x in rec['comunidad'])
+    print(lector['nombre'], '·', rec['metodo'])
+    for fila, valor in [('paraTi', 'puntaje'), ('comunidad', 'votos'), ('populares', 'prestamos')]:
+        lista = rec[fila]
+        ids = [x['libro'] for x in lista]
+        assert len(ids) == len(set(ids)) and set(ids) <= titulos.keys()
+        assert lista == sorted(lista, key=lambda x: (-x[valor], x['libro']))
+        if fila != 'populares':
+            assert leidos.isdisjoint(ids)
+        print(' ', fila, '·', ', '.join(titulos[i] for i in ids[:3]) or 'Sin sugerencias')
 assert 1 not in api('libros/1/similares')
 assert 18 in api('buscar?q=aprendizaje%20automatico')['libros']
 assert not api('buscar?q=zzzzzzz')['libros']
 api('lectores/9999', esperado=404)
+api('lectores/9999/para-ti', esperado=404)
+api('lectores/5/para-ti', esperado=404)
 print('OK · catálogo, perfiles, similitud, búsqueda y exclusiones')
 
 if args.ollama or args.cpu:
@@ -65,13 +89,18 @@ if args.prestamo:
     perfil = 'lectores/4'
     antes = api(perfil)
     usados = set(antes['guardados']) | {p['libro'] for p in antes['prestamos']}
-    libro = next((l['id'] for l in antes['libros'] if l['id'] not in usados), None)
+    conteos = {x['libro']: x['prestamos'] for x in antes['recomendaciones']['populares']}
+    libro = next((i for i in [*conteos, *titulos] if i not in usados), None)
     if not libro:
         raise SystemExit('Invitado ya tiene todos los títulos en su lista o historial.')
+    otro = api('lectores/1/para-ti')
     guardado = f'{perfil}/guardados/{libro}'
     api(guardado, 'PUT', 204)
     try:
-        assert libro in api(perfil)['guardados']
+        guardados = api(perfil)
+        assert libro in guardados['guardados']
+        if guardados['recomendaciones']['metodo'] == antes['recomendaciones']['metodo']:
+            assert guardados['recomendaciones'] == antes['recomendaciones']
     finally:
         api(guardado, 'DELETE', 204)
     ruta = f'{perfil}/prestamos/{libro}'
@@ -81,8 +110,19 @@ if args.prestamo:
         api(f'lectores/2/prestamos/{numero}/devolucion', 'PATCH', 404)
         actual = api(perfil)
         assert any(p['id'] == numero and not p['devolucion'] for p in actual['prestamos'])
-        assert all(s['libro'] != libro for s in actual['recomendaciones']['paraTi'])
+        rec = actual['recomendaciones']
+        assert rec['titulos'] == antes['recomendaciones']['titulos'] + 1
+        assert all(s['libro'] != libro for fila in ('paraTi', 'comunidad') for s in rec[fila])
+        if libro in conteos:
+            assert next(x['prestamos'] for x in rec['populares'] if x['libro'] == libro) == conteos[libro] + 1
+        distinto = api('lectores/1')
+        assert distinto['recomendaciones']['populares'] == rec['populares']
+        if distinto['recomendaciones']['metodo'] == otro['metodo']:
+            assert distinto['recomendaciones']['paraTi'] == otro['paraTi']
     finally:
         api(f'{perfil}/prestamos/{numero}/devolucion', 'PATCH', 204)
-    assert any(p['id'] == numero and p['devolucion'] for p in api(perfil)['prestamos'])
+    final = api(perfil)
+    assert any(p['id'] == numero and p['devolucion'] for p in final['prestamos'])
+    if final['recomendaciones']['metodo'] == rec['metodo']:
+        assert final['recomendaciones'] == rec
     print('OK · lista, préstamo, duplicado, devolución e historial')
