@@ -1,6 +1,21 @@
-# Lúmina 1.3.1 · Recomendador de libros
+# Lúmina 1.4.0 · Recomendador de libros
 
 Aplicación didáctica en español con 32 libros ficticios, 22 lectores simulados, 143 préstamos y 34 búsquedas de ejemplo. Cuatro perfiles están disponibles en la interfaz. Incluye portadas e ilustraciones originales, fuentes locales y una práctica con los vectores reales del catálogo.
+
+## Carga bajo demanda
+
+Al entrar, Angular solicita los tres destacados, el selector de lector, los conteos y los identificadores que necesita para marcar préstamos activos y favoritos. Cuando te acercas a un carrusel, pide sus tarjetas con título, autor y género. Al abrir una ficha obtiene su resumen, los motivos y los libros similares.
+
+| Acción | Qué consulta la interfaz |
+| --- | --- |
+| **Para ti** y **Lectores con gustos similares** | Hasta 12 sugerencias por fila. **Ver todo** permite continuar con **Mostrar más libros** |
+| **Porque viste…** | Dos filas por petición. Cada pulsación continúa desde el último préstamo mostrado |
+| **Explorar**, búsqueda por palabras y **Mis préstamos** | Páginas de 24 elementos. El filtro de género se aplica en PostgreSQL antes de paginar |
+| **Mi lista** | Hasta 24 tarjetas por página. Guardar o quitar un favorito actualiza la marca local tras confirmar la escritura |
+| **Búsquedas recientes** | Hasta diez entradas del lector al abrir el historial. Las filas de inicio solo usan las referencias necesarias |
+| **Por significado** | Hasta 12 resultados de la búsqueda exacta con pgvector |
+
+PostgreSQL mantiene los pesos TF-IDF y un índice de texto para coincidencias parciales sin tildes. Spring conserva páginas pequeñas de recomendaciones en memoria y comprueba las revisiones de los datos antes de reutilizarlas. Si se modifica una ficha, Ollama procesa solo el contenido pendiente. La GPU sigue siendo opcional.
 
 ## Recomendaciones de inicio
 
@@ -59,13 +74,13 @@ Los scripts de parada usan [`docker compose stop`](https://docs.docker.com/refer
 
 **El modo `amd` exige la GPU AMD.** Antes de iniciar la web se genera un vector de prueba y se verifica el uso de la GPU. Si la comprobación falla, el comando devuelve un error. El modo de CPU se elige con `cpu` o ejecutando el script sin argumentos. La GPU acelera la generación de vectores. Spring y PostgreSQL calculan las demás puntuaciones.
 
-### Actualizar desde Lúmina 1.3.0 o una versión anterior
+### Actualizar desde Lúmina 1.3.1 o una versión anterior
 
-1. Descomprime la versión 1.3.1 en otra carpeta. Si personalizaste `.env`, copia tu archivo a la nueva carpeta.
+1. Descomprime la versión 1.4.0 en otra carpeta. Si personalizaste `.env`, copia tu archivo a la nueva carpeta.
 2. En la nueva carpeta ejecuta el arranque habitual, por ejemplo `bash iniciar.sh amd` o `bash iniciar.sh cpu`. El script reconstruye el cliente y el servidor juntos. Vuelve a cargar la página al terminar.
-3. Comprueba **Mis préstamos**. Con el mismo servidor Docker y proyecto Compose `lumina`, se reutilizan los volúmenes de la biblioteca y del modelo. Al arrancar, Spring crea automáticamente las tablas de búsquedas, sus índices y la vista de totales. Los datos de ejemplo de búsquedas se cargan al inicializar la tabla. Los préstamos se consultan directamente, sin vectorizarlos ni volver a entrenar el modelo.
+3. Comprueba **Mis préstamos**. Con el mismo servidor Docker y proyecto Compose `lumina`, se reutilizan los volúmenes de la biblioteca y del modelo. Al arrancar, Spring añade la extensión `pg_trgm`, los índices y la vista materializada `pesos_tfidf`. El primer cálculo de los pesos depende del tamaño del catálogo. Se conservan los vectores de las fichas sin cambios.
 
-Las versiones comparten el mismo proyecto por defecto. Conserva los volúmenes para mantener tu historial. La versión 1.3.1 mantiene la API y las tablas de la 1.3.0. Angular muestra las filas de `recomendaciones.porPrestamo` por grupos sin volver a consultar al servidor. Consulta la [guía de integración](guia/LABORATORIO.md) si tienes otro cliente.
+Las versiones comparten el mismo proyecto por defecto. Conserva los volúmenes para mantener tu historial. El cliente 1.4.0 utiliza rutas específicas. La ruta completa de la versión anterior sigue disponible para integraciones y para comparar los resultados en la demo. Consulta la [guía de integración](guia/LABORATORIO.md) si tienes otro cliente.
 
 ### Abrir Lúmina desde otro equipo o celular
 
@@ -192,12 +207,15 @@ docker compose down
 
 ## Pruebas
 
-El Dockerfile de Spring ejecuta las dieciséis pruebas unitarias de MotorTest. El programa `pruebas/verificar.py` requiere Python 3 sin paquetes adicionales. Cambia el destino con `--url` si modificaste el puerto web.
+El Dockerfile de Spring ejecuta las pruebas de `MotorTest` e `IndicesTest`. El programa `pruebas/verificar.py` requiere Python 3 sin paquetes adicionales. Cambia el destino con `--url` si modificaste el puerto web.
 
 ~~~bash
 python3 pruebas/verificar.py
 python3 pruebas/verificar.py --ollama
+python3 pruebas/paginas.py
 ~~~
+
+Ejecuta `paginas.py` con el motor estable, ya sea con el índice listo o sin conexión a Ollama. Contrasta las páginas con el cálculo completo de la demo, incluidos el orden, las puntuaciones y los títulos excluidos. Esta comparación solicita expresamente el catálogo completo. Para medir la interfaz, usa la pestaña Red del navegador con el perfil de Sofía y observa las peticiones antes y después de pulsar **Mostrar más**.
 
 Si elegiste CPU, el siguiente comando hace una búsqueda semántica y confirma que Ollama informa cero bytes de memoria de GPU para el modelo. Si cambiaste el puerto de Ollama, añade `--url-ollama` con su dirección completa.
 
@@ -235,7 +253,11 @@ También puedes [reproducir las recomendaciones con Python y SQL](guia/LABORATOR
 | --- | --- |
 | servidor/src/main/resources/schema.sql | Tablas, extensión vector y restricción de préstamo activo |
 | servidor/src/main/resources/data.sql | Catálogo, lectores y movimientos iniciales, con inserciones idempotentes |
-| servidor/src/main/java/mx/atlas/Api.java | API REST y composición de la página y filas por préstamo |
+| servidor/src/main/java/mx/atlas/Api.java | Escrituras, buscador y página completa de referencia |
+| servidor/src/main/java/mx/atlas/Secciones.java | Rutas que Angular solicita bajo demanda |
+| servidor/src/main/java/mx/atlas/Catalogo.java | Proyecciones de tarjetas, fichas, filtros y búsqueda por palabras |
+| servidor/src/main/java/mx/atlas/Recomendaciones.java | Selección en SQL, paginación de filas y motivos de la ficha |
+| servidor/src/main/java/mx/atlas/Indices.java | Actualización de pesos TF-IDF y cachés acotadas |
 | servidor/src/main/java/mx/atlas/Biblioteca.java | Préstamos por lector, promedio con pgvector, votos y conteo global |
 | servidor/src/main/java/mx/atlas/Busquedas.java | Historial de diez consultas por lector, recomendaciones por contenido y conteos por título |
 | servidor/src/main/java/mx/atlas/Tfidf.java | Vocabulario, IDF suavizado y normalización |
@@ -252,5 +274,9 @@ Este ejemplo independiente trabaja con datos ficticios. No se conecta a SIABUC. 
 En la versión 1.3.0 se validaron las configuraciones de Compose para CPU, AMD ROCm, Vulkan, NVIDIA y Windows con AMD. Se probaron juntos Angular, Nginx, Spring, PostgreSQL 17 con pgvector y Ollama en CPU, ejecutando los procesos directamente. Se comprobaron las tres selecciones originales con cálculos independientes y se contrastaron las filas por préstamo con la similitud de cada libro. Se probó el cambio de perfil, la expansión y la contracción en escritorio y móvil, y la alternativa TF-IDF sin Ollama. Se verificó el límite de diez consultas al registrar la undécima, al confirmar 32 búsquedas concurrentes y al reiniciar los servicios. Quedan por verificar el arranque con el motor Docker, la ejecución en Windows y la aceleración física por GPU.
 
 En la versión 1.3.1 se probó **Mostrar más** en Chromium con vistas de escritorio y móvil. Se verificaron el orden de las filas, el foco en la primera fila añadida, el último grupo de una sola fila y el reinicio al cambiar de lector. También se comprobó un historial de 13 préstamos con títulos repetidos y la conservación de préstamos, búsquedas y guardados al actualizar una base de prueba de la 1.3.0.
+
+En la versión 1.4.0 se compararon los cuatro perfiles con el cálculo completo, tanto con Qwen3 Embedding en CPU como con TF-IDF. Se probaron los carruseles a 1440 y 390 píxeles de ancho y la actualización desde una base 1.3.1 con movimientos, búsquedas y favoritos. En la prueba de Sofía a 850 píxeles de alto, las tres respuestas JSON iniciales sumaron 4,536 bytes frente a 16,846 de la ruta completa, antes de desplazarse. La cifra excluye las cabeceras, imágenes y demás recursos. No mide el tiempo de carga.
+
+En una base temporal de 10,000 libros sintéticos y 200 préstamos del mismo lector se probaron la paginación, las consultas simultáneas de un perfil y la elección de resultados de una página posterior con TF-IDF. La prueba de [HNSW](guia/evaluar-hnsw.sql) se limita a una tabla temporal. La aplicación conserva la búsqueda vectorial exacta. Las pruebas de esta versión ejecutaron los servicios directamente en Linux, sin validar Docker Engine, Windows ni una GPU física.
 
 Las portadas y escenas se crearon para este ejemplo. Las licencias de Manrope y DM Serif Display están en guia. Los pesos del modelo se descargan desde Ollama al iniciar. Consulta la documentación de [Ollama en Docker](https://docs.ollama.com/docker), [embeddings](https://docs.ollama.com/capabilities/embeddings), [Qwen3 Embedding](https://ollama.com/library/qwen3-embedding:0.6b) y [pgvector](https://github.com/pgvector/pgvector).

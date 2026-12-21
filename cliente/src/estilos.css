@@ -1444,3 +1444,9 @@ meter::-webkit-meter-bar {
     padding: 0 6px;
   }
 }
+
+.proxima {
+  min-height: 2rem;
+  color: var(--muted);
+  font-size: 0.9rem;
+}

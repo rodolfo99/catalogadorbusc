@@ -14,6 +14,17 @@ import {
 import { DecimalPipe, DatePipe, NgTemplateOutlet } from "@angular/common";
 import { Icono } from "./icono";
 import {
+  Afinidades,
+  Buscado,
+  Comunitaria,
+  Grupo,
+  Inicio,
+  Lote,
+  Motivos,
+  Pagina,
+  Popular,
+  Reciente,
+  Tarjeta,
   Datos,
   Estado,
   Fila,
@@ -23,6 +34,8 @@ import {
   Resultado,
   Seccion,
 } from "./tipos";
+
+type Tipo = Fila["icono"];
 
 async function api<T>(
   ruta: string,
@@ -72,6 +85,7 @@ export class App implements OnDestroy {
   readonly motor = signal<Estado | null>(null);
   readonly perfil = signal(false);
   readonly genero = signal("Todos");
+  private generoExplorar = "Todos";
   readonly consulta = signal("");
   readonly buscando = signal(false);
   readonly semantica = signal(false);
@@ -86,14 +100,14 @@ export class App implements OnDestroy {
   readonly ficha = signal<Libro | null>(null);
   readonly afines = signal<number[]>([]);
   readonly pasoPrestamos = 2;
-  private readonly limitePrestamos = signal(this.pasoPrestamos);
+  readonly totalFilas = signal(0);
+  private cursor: number | null = null;
   readonly filasPrestamo = computed(() => {
-    const filas = this.datos()?.recomendaciones.porPrestamo ?? [];
-    const visibles = filas.slice(0, this.limitePrestamos());
+    const visibles = this.datos()?.recomendaciones.porPrestamo ?? [];
     return {
       visibles,
-      total: filas.length,
-      hayMas: visibles.length < filas.length,
+      total: this.totalFilas(),
+      hayMas: visibles.length < this.totalFilas(),
     };
   });
   private readonly desdePrestamo = signal<PorPrestamo | null>(null);
@@ -105,60 +119,38 @@ export class App implements OnDestroy {
     () =>
       this.datos()?.lectores.find((l) => l.id === this.lector())?.nombre ?? "",
   );
-  readonly activos = computed(
-    () => this.datos()?.prestamos.filter((p) => !p.devolucion) ?? [],
-  );
+  readonly activos = computed(() => this.datos()?.activos ?? []);
   readonly enInicio = computed(
     () =>
       this.seccion() === "Inicio" && !this.consulta().trim() && !this.fila(),
   );
-  readonly generos = computed(() => [
-    "Todos",
-    ...Array.from(new Set(this.datos()?.libros.map((l) => l.genero))).sort(),
-  ]);
-  readonly porId = computed(
-    () => new Map(this.datos()?.libros.map((l) => [l.id, l])),
+  readonly generos = signal(["Todos"]);
+  private readonly porId = new Map<number, Tarjeta>();
+  readonly destacado = computed(
+    () => this.datos()!.libros.find((l) => l.id === this.portada())!,
   );
-  readonly referencias = computed(() => {
-    const ids = new Set(
-      this.datos()?.busquedas.recientes.map((b) => b.referencia),
-    );
-    return [...ids]
-      .filter((id): id is number => id != null)
-      .map((id) => "«" + this.libro(id).titulo + "»");
-  });
+  readonly referencias = computed(() =>
+    (this.datos()?.busquedas.referencias ?? []).map(
+      (id) => "«" + this.libro(id).titulo + "»",
+    ),
+  );
+  private readonly motivos = signal<Motivos | null>(null);
   readonly recomendacion = computed(() => {
-    const r = this.datos()?.recomendaciones,
-      id = this.ficha()?.id;
-    if (!r || !id) return null;
-    const propia = r.paraTi.find((x) => x.libro === id);
-    const comunidad = r.comunidad.find((x) => x.libro === id);
-    const indice = r.populares.findIndex((x) => x.libro === id);
-    const popular = r.populares[indice];
+    const m = this.motivos();
+    if (!m) return null;
     const fila = this.desdePrestamo();
-    const sugerencia = fila?.sugerencias.find((x) => x.libro === id);
+    const s = fila?.sugerencias.find((x) => x.libro === this.ficha()?.id);
     const motivo =
-      fila && sugerencia
-        ? {
-            titulo: this.libro(fila.origen).titulo,
-            puntaje: sugerencia.puntaje,
-          }
+      fila && s
+        ? { titulo: this.libro(fila.origen).titulo, puntaje: s.puntaje }
         : null;
-    const b = this.datos()!.busquedas;
-    const busqueda = b.sugerencias.find((x) => x.libro === id);
-    const posicion = b.masBuscados.findIndex((x) => x.libro === id);
-    const buscado = b.masBuscados[posicion];
-    return propia || comunidad || popular || motivo || busqueda || buscado
-      ? {
-          propia,
-          comunidad,
-          popular,
-          puesto: indice + 1,
-          motivo,
-          busqueda,
-          buscado,
-          ranking: posicion + 1,
-        }
+    return m.propia ||
+      m.comunidad ||
+      m.popular ||
+      m.busqueda ||
+      m.buscado ||
+      motivo
+      ? { ...m, motivo }
       : null;
   });
   readonly filas = computed(() => {
@@ -228,21 +220,67 @@ export class App implements OnDestroy {
     }
     return filas.filter((f) => f.ids.length);
   });
+  private readonly rejilla = signal<number[]>([]);
   readonly seleccion = computed(() => {
-    const d = this.datos();
-    if (!d) return [];
     if (this.fila()) return this.fila()!.ids;
-    if (this.seccion() === "Mi lista" && !this.consulta().trim())
-      return d.guardados;
-    const ids = this.consulta().trim()
-      ? (this.resultados()?.libros ?? [])
-      : d.libros.map((l) => l.id);
-    return ids.filter(
-      (id) =>
-        this.genero() === "Todos" || this.libro(id).genero === this.genero(),
-    );
+    if (this.consulta().trim()) {
+      const r = this.resultados();
+      const ids = r?.libros ?? [];
+      return r?.semantica && this.genero() !== "Todos"
+        ? ids.filter((id) => this.libro(id).genero === this.genero())
+        : ids;
+    }
+    return this.rejilla();
   });
+  private readonly masFila = signal<Partial<Record<Tipo, boolean>>>({});
+  private readonly masRejilla = signal(false);
+  readonly hayPagina = computed(() => {
+    const fila = this.fila();
+    return fila
+      ? this.masFila()[fila.icono]
+      : this.consulta().trim()
+        ? this.resultados()?.hayMas
+        : this.masRejilla();
+  });
+  readonly cargandoPagina = signal(false);
+  readonly cargandoHistorial = signal(false);
+  readonly errorHistorial = signal(false);
+  readonly cargandoFilas = signal(false);
+  readonly errorFila = signal(false);
+  readonly pendientes = signal<Tipo[]>([]);
+  private readonly orden: Tipo[] = [
+    "destello",
+    "comunidad",
+    "tendencia",
+    "buscar",
+    "popular",
+    "vista",
+  ];
+  // Al invalidar solo búsquedas o préstamos, el marcador vuelve a la posición
+  // de esa sección aunque todavía haya filas válidas por debajo.
+  readonly bloques = computed(() => {
+    const pendientes = this.pendientes();
+    const bloques: { clave: string | number; fila: Fila | null }[] =
+      this.filas()
+        .filter((f) => !pendientes.includes(f.icono))
+        .map((f) => ({ clave: f.porPrestamo?.prestamo ?? f.icono, fila: f }));
+    if (pendientes.length) {
+      const posicion = this.orden.indexOf(pendientes[0]);
+      const i = bloques.findIndex(
+        (b) => this.orden.indexOf(b.fila!.icono) > posicion,
+      );
+      bloques.splice(i < 0 ? bloques.length : i, 0, {
+        clave: "carga-" + this.ronda + "-" + pendientes[0],
+        fila: null,
+      });
+    }
+    return bloques;
+  });
+  private observador?: IntersectionObserver;
   private carga = 0;
+  private ronda = 0;
+  private pagina = 0;
+  private reloj = 0;
   private modificado = 0;
   private espera?: number;
   private notificacion?: number;
@@ -255,7 +293,7 @@ export class App implements OnDestroy {
       const id = Number(localStorage.getItem("lumina.lector"));
       if (Number.isSafeInteger(id) && id > 0) this.lector.set(id);
     } catch {
-      /* La sesión también funciona sin almacenamiento local. */
+      /* El perfil funciona sin almacenamiento local. */
     }
     void this.cargar();
   }
@@ -264,128 +302,406 @@ export class App implements OnDestroy {
     clearTimeout(this.espera);
     clearTimeout(this.notificacion);
     this.controlador?.abort();
+    this.observador?.disconnect();
   }
-  libro(id: number): Libro {
-    return this.porId().get(id)!;
+  private recordar(libros: Tarjeta[]) {
+    for (const l of libros) this.porId.set(l.id, l);
   }
-  activo(id: number): Prestamo | undefined {
-    return this.activos().find((p) => p.libro === id);
+  libro(id: number): Tarjeta {
+    return this.porId.get(id)!;
+  }
+  private readonly porLibroActivo = computed(
+    () => new Map(this.activos().map((p) => [p.libro, p])),
+  );
+  private readonly guardados = computed(() => new Set(this.datos()?.guardados));
+  activo(id: number) {
+    return this.porLibroActivo().get(id);
   }
   guardado(id: number) {
-    return !!this.datos()?.guardados.includes(id);
+    return this.guardados().has(id);
   }
-  async cargar() {
-    if (this.cambiando()) return;
+  private ruta() {
+    return "/lectores/" + this.lector();
+  }
+  async cargar(id = this.lector()) {
     const version = ++this.carga;
     try {
-      const d = await api<Datos>("/lectores/" + this.lector());
+      const d = await api<Inicio>("/lectores/" + id + "/inicio");
       if (version !== this.carga) return;
-      this.datos.set(d);
+      if (id !== this.lector()) {
+        this.rejilla.set([]);
+        this.masRejilla.set(false);
+        this.motivos.set(null);
+        this.afines.set([]);
+        this.cerrar();
+        this.limpiar();
+        this.fila.set(null);
+        this.seccion.set("Inicio");
+        this.modoHistorial.set(false);
+        this.lector.set(id);
+        this.porId.clear();
+        window.scrollTo(0, 0);
+        try {
+          localStorage.setItem("lumina.lector", String(id));
+        } catch {
+          this.notificar("El navegador no permite recordar el perfil.");
+        }
+      }
+      this.recordar(d.libros);
       this.motor.set(d.estado);
+      this.datos.set({
+        ...d,
+        prestamos: [],
+        recomendaciones: {
+          titulos: d.cuenta.titulos,
+          paraTi: [],
+          comunidad: [],
+          populares: [],
+          porPrestamo: [],
+          metodo: "sin_historial",
+        },
+        busquedas: {
+          limite: 10,
+          recientes: [],
+          sugerencias: [],
+          referencias: [],
+          masBuscados: [],
+          metodo: "sin_historial",
+        },
+      });
       this.error.set("");
-      const actual = this.fila();
-      if (actual)
-        this.fila.set(
-          this.filas().find((f) => f.icono === actual.icono) ?? null,
-        );
+      this.totalFilas.set(0);
+      this.cursor = null;
+      this.masFila.set({});
+      this.programar(this.orden);
+      afterNextRender(
+        () => {
+          for (const b of this.bandas())
+            b.nativeElement.scrollTo({ left: 0, behavior: "instant" });
+        },
+        { injector: this.injector },
+      );
     } catch {
       if (version !== this.carga) return;
-      if (!this.datos() && this.lector() !== 1) {
+      if (!this.datos() && id !== 1) {
         this.lector.set(1);
         void this.cargar();
         return;
       }
-      this.error.set(
-        "No pudimos cargar la biblioteca. Comprueba la conexión con el servidor.",
-      );
+      if (this.datos())
+        this.notificar(
+          "No se pudo cambiar de usuario. Sigue activo el perfil de " +
+            this.nombre() +
+            ".",
+        );
+      else
+        this.error.set(
+          "No pudimos cargar la biblioteca. Comprueba la conexión con el servidor.",
+        );
     }
   }
-  async comprobar() {
-    if (document.hidden || !this.datos() || this.ocupado()) return;
-    try {
-      const estado = await api<Estado>("/estado");
-      if (this.ocupado()) return;
-      if (estado.fase !== this.datos()?.estado.fase) {
-        await this.cargar();
-        if (this.ficha()) this.cargarAfines(this.ficha()!.id);
-      } else this.motor.set(estado);
-    } catch {
-      /* Los datos ya visibles se conservan si falla una consulta de estado. */
-    }
-  }
-  // Hasta recibir la nueva página se conserva el perfil completo anterior.
   async cambiarPerfil(id: number) {
     this.perfil.set(false);
     this.cerrarHistorial();
-    if (this.ocupado() || this.lector() === id) return;
+    if (this.ocupado() || id === this.lector()) return;
     this.ocupado.set(true);
     this.cambiando.set(true);
-    ++this.carga;
     this.mensaje.set("");
     try {
-      const pagina = await api<Datos>("/lectores/" + id);
-      this.cerrar();
-      if (!this.enInicio()) this.ir("Inicio");
-      this.limitePrestamos.set(this.pasoPrestamos);
-      this.lector.set(id);
-      this.datos.set(pagina);
-      this.motor.set(pagina.estado);
-      this.error.set("");
-      // El navegador puede alinear la fila con la portada anterior al reordenar las tarjetas.
-      // Espera a que las nuevas portadas estén en el DOM antes de volver a la primera.
-      afterNextRender(
-        () => {
-          for (const banda of this.bandas()) {
-            banda.nativeElement.scrollTo({ left: 0, behavior: "instant" });
-          }
-        },
-        { injector: this.injector },
-      );
-      try {
-        localStorage.setItem("lumina.lector", String(id));
-      } catch {
-        this.notificar("El navegador no permite recordar el perfil.");
-      }
-    } catch {
-      this.notificar(
-        "No se pudo cambiar de usuario. Sigue activo el perfil de " +
-          this.nombre() +
-          ".",
-      );
+      await this.cargar(id);
     } finally {
       this.cambiando.set(false);
       this.ocupado.set(false);
     }
   }
+  async comprobar() {
+    if (document.hidden || !this.datos() || this.ocupado()) return;
+    const version = this.carga;
+    try {
+      const estado = await api<Estado>("/estado");
+      if (version !== this.carga || this.ocupado()) return;
+      const anterior = this.motor();
+      this.motor.set(estado);
+      if ((estado.fase === "listo") !== (anterior?.fase === "listo")) {
+        this.programar(["destello", "buscar", "vista"]);
+        if (this.ficha()) this.cargarAfines(this.ficha()!.id);
+      }
+    } catch {
+      /* Se conservan las filas si falla el sondeo. */
+    }
+  }
 
+  // Solo hay un marcador. Tras añadir una sección, el marcador se mueve hacia
+  // abajo y el navegador decide si la siguiente está cerca de la pantalla.
+  @ViewChild("proxima") set proxima(ref: ElementRef<HTMLElement> | undefined) {
+    this.observador?.disconnect();
+    if (!ref) return;
+    this.observador = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) void this.siguienteFila();
+      },
+      { rootMargin: "400px 0px" },
+    );
+    this.observador.observe(ref.nativeElement);
+  }
+  private programar(tipos: Tipo[]) {
+    ++this.ronda;
+    this.errorFila.set(false);
+    this.cargandoFilas.set(false);
+    const todos = new Set([...tipos, ...this.pendientes()]);
+    const conPrestamos = !!this.datos()?.cuenta.movimientos;
+    this.pendientes.set(
+      this.orden.filter(
+        (t) =>
+          todos.has(t) &&
+          (conPrestamos || !["destello", "comunidad", "vista"].includes(t)),
+      ),
+    );
+  }
+  async siguienteFila() {
+    const tipo = this.pendientes()[0];
+    if (!tipo || this.cargandoFilas() || !this.enInicio()) return;
+    const ronda = this.ronda;
+    this.cargandoFilas.set(true);
+    this.errorFila.set(false);
+    try {
+      await this.pedirFila(tipo, false);
+      if (ronda === this.ronda) this.pendientes.update((p) => p.slice(1));
+    } catch {
+      if (ronda === this.ronda) this.errorFila.set(true);
+    } finally {
+      if (ronda === this.ronda) this.cargandoFilas.set(false);
+    }
+  }
+  private async pedirFila(tipo: Tipo, mas: boolean) {
+    const actual = this.datos()!;
+    const ronda = this.ronda;
+    const r = actual.recomendaciones;
+    const lector = this.ruta();
+    const desde = mas
+      ? tipo === "destello"
+        ? r.paraTi.length
+        : r.comunidad.length
+      : 0;
+    let rec: Partial<Datos["recomendaciones"]> = {};
+    let bus: Partial<Datos["busquedas"]> = {};
+    let libros: Tarjeta[] = [];
+    let hayMas = false;
+    switch (tipo) {
+      case "destello": {
+        const p = await api<Afinidades>(
+          lector + "/para-ti/pagina?desde=" + desde,
+        );
+        rec = {
+          paraTi: mas ? [...r.paraTi, ...p.items] : p.items,
+          metodo: p.metodo,
+        };
+        libros = p.libros;
+        hayMas = p.hayMas;
+        break;
+      }
+      case "comunidad": {
+        const p = await api<Grupo<Comunitaria>>(
+          lector + "/comunidad?desde=" + desde,
+        );
+        rec = { comunidad: mas ? [...r.comunidad, ...p.items] : p.items };
+        libros = p.libros;
+        hayMas = p.hayMas;
+        break;
+      }
+      case "tendencia": {
+        const p = await api<Grupo<Popular>>("/populares");
+        rec = { populares: p.items };
+        libros = p.libros;
+        break;
+      }
+      case "buscar": {
+        const p = await api<Afinidades>(lector + "/por-busquedas");
+        bus = {
+          sugerencias: p.items,
+          metodo: p.metodo,
+          referencias: p.referencias,
+        };
+        libros = p.libros;
+        break;
+      }
+      case "popular": {
+        const p = await api<Grupo<Buscado>>("/mas-buscados");
+        bus = { masBuscados: p.items };
+        libros = p.libros;
+        break;
+      }
+      case "vista": {
+        const lote = await api<Lote>(
+          lector +
+            "/por-prestamo?limite=2" +
+            (mas ? "&cursor=" + this.cursor : ""),
+        );
+        if (ronda !== this.ronda) return;
+        rec = {
+          porPrestamo: mas ? [...r.porPrestamo, ...lote.filas] : lote.filas,
+        };
+        this.totalFilas.set(
+          lote.filas.length ? lote.total : rec.porPrestamo!.length,
+        );
+        this.cursor = lote.cursor;
+        libros = lote.libros;
+        break;
+      }
+    }
+    if (ronda !== this.ronda) return;
+    this.recordar(libros);
+    this.masFila.update((m) => ({ ...m, [tipo]: hayMas }));
+    this.datos.update((d) => ({
+      ...d!,
+      recomendaciones: { ...d!.recomendaciones, ...rec },
+      busquedas: { ...d!.busquedas, ...bus },
+    }));
+    if (this.fila()?.icono === tipo)
+      this.fila.set(this.filas().find((f) => f.icono === tipo) ?? null);
+  }
+  async alternarPrestamos() {
+    if (this.cargandoFilas()) return;
+    const { visibles, hayMas } = this.filasPrestamo();
+    if (!hayMas) {
+      const dos = visibles.slice(0, this.pasoPrestamos);
+      this.cursor = dos.at(-1)?.prestamo ?? null;
+      this.datos.update((d) => ({
+        ...d!,
+        recomendaciones: { ...d!.recomendaciones, porPrestamo: dos },
+      }));
+      return;
+    }
+    const primeraNueva = this.filas().length;
+    const ronda = this.ronda;
+    this.cargandoFilas.set(true);
+    try {
+      await this.pedirFila("vista", true);
+      if (ronda !== this.ronda) return;
+      afterNextRender(
+        () => {
+          const titulo = this.titulosFila()[primeraNueva]?.nativeElement;
+          titulo?.focus({ preventScroll: true });
+          titulo?.scrollIntoView({ block: "start" });
+        },
+        { injector: this.injector },
+      );
+    } catch {
+      if (ronda === this.ronda)
+        this.notificar(
+          "No se pudieron cargar más recomendaciones. Vuelve a intentarlo.",
+        );
+    } finally {
+      if (ronda === this.ronda) this.cargandoFilas.set(false);
+    }
+  }
   ir(seccion: Seccion) {
     this.limpiar();
     this.perfil.set(false);
     this.fila.set(null);
     this.seccion.set(seccion);
-    this.modoHistorial.set(false);
+    this.generoExplorar = "Todos";
     this.genero.set("Todos");
+    this.modoHistorial.set(false);
+    if (seccion !== "Inicio") void this.cargarPagina(false);
+    if (seccion === "Explorar") void this.cargarGeneros();
     window.scrollTo(0, 0);
   }
-  alternarPrestamos() {
-    const { visibles, total, hayMas } = this.filasPrestamo();
-    if (!hayMas) {
-      this.limitePrestamos.set(this.pasoPrestamos);
-      return;
+  private async cargarGeneros() {
+    if (this.generos().length > 1) return;
+    try {
+      this.generos.set(["Todos", ...(await api<string[]>("/generos")).sort()]);
+    } catch {
+      this.notificar("No se pudieron consultar los géneros.");
     }
-    // El botón se desplaza al final. Retomar la lectura en la primera fila nueva.
-    const primeraNueva = this.filas().length;
-    this.limitePrestamos.set(
-      Math.min(total, visibles.length + this.pasoPrestamos),
-    );
-    afterNextRender(
-      () => {
-        const titulo = this.titulosFila()[primeraNueva]?.nativeElement;
-        titulo?.focus({ preventScroll: true });
-        titulo?.scrollIntoView({ block: "start" });
-      },
-      { injector: this.injector },
-    );
+  }
+  cambiarGenero(g: string) {
+    this.genero.set(g);
+    if (!this.consulta().trim()) this.generoExplorar = g;
+    if (!this.resultados()?.semantica) void this.cargarPagina(false);
+  }
+  verHistorial(activo: boolean) {
+    this.modoHistorial.set(activo);
+    void this.cargarPagina(false);
+  }
+  async cargarPagina(mas = true) {
+    if (mas && this.cargandoPagina()) return;
+    const version = ++this.pagina;
+    this.cargandoPagina.set(true);
+    const d = this.datos()!;
+    if (!mas && !this.consulta().trim()) {
+      this.rejilla.set([]);
+      this.masRejilla.set(false);
+    }
+    const inicio = mas ? this.rejilla().length : 0;
+    const genero = this.genero() === "Todos" ? undefined : this.genero();
+    try {
+      if (this.fila()) {
+        await this.pedirFila(this.fila()!.icono, true);
+        return;
+      }
+      if (this.consulta().trim()) {
+        const previo = this.resultados();
+        const p = await api<Resultado>("/buscar", "POST", undefined, {
+          texto: this.consulta().trim(),
+          genero,
+          desde: mas ? previo?.libros.length : 0,
+          semantica: false,
+        });
+        if (version !== this.pagina) return;
+        this.recordar(p.tarjetas);
+        this.resultados.set({
+          ...p,
+          idBusqueda: previo?.idBusqueda,
+          libros: mas ? [...(previo?.libros ?? []), ...p.libros] : p.libros,
+        });
+      } else if (this.seccion() === "Explorar") {
+        const p = await api<Pagina<Tarjeta>>(
+          "/libros?desde=" +
+            inicio +
+            (genero ? "&genero=" + encodeURIComponent(genero) : ""),
+        );
+        if (version !== this.pagina) return;
+        this.recordar(p.items);
+        this.rejilla.update((ids) => [...ids, ...p.items.map((l) => l.id)]);
+        this.masRejilla.set(p.hayMas);
+      } else if (this.seccion() === "Mi lista") {
+        const ids = d.guardados.slice(inicio, inicio + 24);
+        const libros = await this.obtenerTarjetas(ids);
+        if (version !== this.pagina) return;
+        this.recordar(libros);
+        this.rejilla.update((prev) => [...prev, ...ids]);
+        this.masRejilla.set(d.guardados.length > this.rejilla().length);
+      } else if (this.seccion() === "Mis préstamos") {
+        if (!mas)
+          this.datos.update((actual) => ({ ...actual!, prestamos: [] }));
+        const p = await api<Grupo<Prestamo>>(
+          this.ruta() +
+            "/prestamos?activos=" +
+            !this.modoHistorial() +
+            "&desde=" +
+            (mas ? d.prestamos.length : 0),
+        );
+        if (version !== this.pagina) return;
+        this.recordar(p.libros);
+        this.datos.update((actual) => ({
+          ...actual!,
+          prestamos: mas ? [...actual!.prestamos, ...p.items] : p.items,
+        }));
+        this.masRejilla.set(p.hayMas);
+      }
+    } catch {
+      if (version === this.pagina)
+        this.notificar("No se pudo cargar la página. Vuelve a intentarlo.");
+    } finally {
+      if (version === this.pagina) this.cargandoPagina.set(false);
+    }
+  }
+  private obtenerTarjetas(ids: number[]) {
+    const faltan = ids.filter((id) => !this.porId.has(id));
+    return faltan.length
+      ? api<Tarjeta[]>("/tarjetas?ids=" + faltan.join(","))
+      : Promise.resolve([]);
   }
   mostrarFila(f: Fila) {
     this.fila.set(f);
@@ -405,13 +721,30 @@ export class App implements OnDestroy {
   cambiarPortada(salto: number) {
     this.portada.set(((this.portada() - 1 + salto + 3) % 3) + 1);
   }
-  abrirHistorial() {
-    if (!this.consulta().trim()) {
-      this.perfil.set(false);
-      this.historialAbierto.set(true);
+  async abrirHistorial() {
+    if (this.consulta().trim()) return;
+    this.perfil.set(false);
+    this.historialAbierto.set(true);
+    if (this.cargandoHistorial()) return;
+    const v = ++this.reloj;
+    this.cargandoHistorial.set(true);
+    this.errorHistorial.set(false);
+    try {
+      const recientes = await api<Reciente[]>(this.ruta() + "/historial");
+      if (v === this.reloj)
+        this.datos.update((d) => ({
+          ...d!,
+          busquedas: { ...d!.busquedas, recientes },
+        }));
+    } catch {
+      if (v === this.reloj) this.errorHistorial.set(true);
+    } finally {
+      if (v === this.reloj) this.cargandoHistorial.set(false);
     }
   }
   cerrarHistorial() {
+    ++this.reloj;
+    this.cargandoHistorial.set(false);
     this.historialAbierto.set(false);
     this.confirmarBorrado.set(false);
   }
@@ -421,9 +754,12 @@ export class App implements OnDestroy {
       "/busquedas",
       "DELETE",
       "Se borró el historial de búsquedas de " + this.nombre() + ".",
+      () => this.actualizarBusquedas(),
     );
   }
   limpiar() {
+    ++this.pagina;
+    this.cargandoPagina.set(false);
     this.cerrarHistorial();
     this.resultadoElegido = false;
     clearTimeout(this.espera);
@@ -432,16 +768,20 @@ export class App implements OnDestroy {
     this.buscando.set(false);
     this.resultados.set(null);
     this.semantica.set(false);
-    this.genero.set("Todos");
+    this.genero.set(
+      this.seccion() === "Explorar" ? this.generoExplorar : "Todos",
+    );
   }
   buscar(texto: string, semantica = false, confirmar = true) {
     if (this.cambiando()) return;
     this.limpiar();
     this.fila.set(null);
     this.consulta.set(texto);
+    if (texto.trim()) this.genero.set("Todos");
     this.perfil.set(false);
     if (!texto.trim()) return;
     window.scrollTo(0, 0);
+    void this.cargarGeneros();
     this.semantica.set(semantica);
     this.buscando.set(true);
     const lector = this.lector();
@@ -458,14 +798,17 @@ export class App implements OnDestroy {
             { texto: texto.trim(), semantica },
           );
           if (!control.signal.aborted && lector === this.lector()) {
+            this.recordar(resultado.tarjetas);
             this.resultados.set(resultado);
             this.semantica.set(resultado.semantica);
           }
-          if (confirmar && lector === this.lector()) void this.cargar();
+          if (confirmar && lector === this.lector()) this.actualizarBusquedas();
         } catch (error) {
           if (!control.signal.aborted)
             this.resultados.set({
               libros: [],
+              tarjetas: [],
+              hayMas: false,
               semantica: false,
               aviso:
                 error instanceof Error
@@ -493,9 +836,13 @@ export class App implements OnDestroy {
           semantica: false,
           libro: id,
         });
-        if (this.resultados() === resultado) this.resultados.set(guardado);
+        if (this.resultados() === resultado)
+          this.resultados.set({
+            ...resultado,
+            idBusqueda: guardado.idBusqueda,
+          });
       }
-      if (lector === this.lector()) await this.cargar();
+      if (lector === this.lector()) this.actualizarBusquedas();
     } catch {
       if (this.resultados() === resultado) {
         this.resultadoElegido = false;
@@ -504,7 +851,7 @@ export class App implements OnDestroy {
     }
   }
 
-  ver(id: number, fila?: PorPrestamo) {
+  async ver(id: number, fila?: PorPrestamo) {
     const resultado = this.resultados();
     if (
       !this.dialogo?.nativeElement.open &&
@@ -512,21 +859,47 @@ export class App implements OnDestroy {
       resultado?.libros.includes(id)
     )
       void this.elegirResultado(resultado, id);
-    this.desdePrestamo.set(fila ?? null);
-    this.ficha.set(this.libro(id));
-    this.abrir();
-    this.cargarAfines(id);
-  }
-  private cargarAfines(id: number) {
-    this.afines.set([]);
     const v = ++this.modificado;
-    api<number[]>("/libros/" + id + "/similares")
-      .then((ids) => {
-        if (v === this.modificado) this.afines.set(ids);
+    this.desdePrestamo.set(fila ?? null);
+    this.motivos.set(null);
+    this.afines.set([]);
+    try {
+      const libro = await api<Libro>("/libros/" + id);
+      if (v !== this.modificado) return;
+      this.ficha.set(libro);
+      this.abrir();
+      this.cargarAfines(id);
+    } catch {
+      if (v === this.modificado) this.notificar("No pudimos cargar la ficha.");
+    }
+  }
+  private cargarMotivos(id: number) {
+    const v = ++this.versionMotivos;
+    api<Motivos>(this.ruta() + "/motivos/" + id)
+      .then((m) => {
+        if (v === this.versionMotivos && this.ficha()?.id === id)
+          this.motivos.set(m);
       })
       .catch(() => {
-        if (v === this.modificado) this.afines.set([]);
+        if (v === this.versionMotivos) this.motivos.set(null);
       });
+  }
+  private versionMotivos = 0;
+  private async cargarAfines(id: number) {
+    this.cargarMotivos(id);
+    const v = this.modificado;
+    try {
+      const ids = (await api<number[]>("/libros/" + id + "/similares")).slice(
+        0,
+        6,
+      );
+      const libros = await this.obtenerTarjetas(ids);
+      if (v !== this.modificado) return;
+      this.recordar(libros);
+      this.afines.set(ids);
+    } catch {
+      if (v === this.modificado) this.afines.set([]);
+    }
   }
   ayuda() {
     this.ficha.set(null);
@@ -539,6 +912,7 @@ export class App implements OnDestroy {
     dialog.scrollTop = 0;
   }
   cerrar() {
+    ++this.modificado;
     this.dialogo?.nativeElement.close();
   }
   notificar(texto: string) {
@@ -546,15 +920,37 @@ export class App implements OnDestroy {
     this.mensaje.set(texto);
     this.notificacion = window.setTimeout(() => this.mensaje.set(""), 3300);
   }
-  private async modificar(ruta: string, metodo: string, mensaje: string) {
+  private actualizarBusquedas() {
+    this.datos.update((d) => ({
+      ...d!,
+      busquedas: {
+        ...d!.busquedas,
+        recientes: [],
+        sugerencias: [],
+        referencias: [],
+        masBuscados: [],
+      },
+    }));
+    this.programar(["buscar", "popular"]);
+    if (this.historialAbierto()) {
+      this.cerrarHistorial();
+      void this.abrirHistorial();
+    }
+    if (this.ficha()) this.cargarMotivos(this.ficha()!.id);
+  }
+  private async modificar(
+    ruta: string,
+    metodo: string,
+    mensaje: string,
+    actualizar: () => void | Promise<void>,
+  ) {
     if (this.ocupado()) return;
     this.ocupado.set(true);
     try {
-      await api("/lectores/" + this.lector() + ruta, metodo);
-      await this.cargar();
+      await api<void>(this.ruta() + ruta, metodo);
+      await actualizar();
       this.notificar(mensaje);
     } catch (e) {
-      await this.cargar();
       this.notificar(
         e instanceof Error ? e.message : "No se guardaron los cambios.",
       );
@@ -569,14 +965,60 @@ export class App implements OnDestroy {
       "/prestamos/" + id,
       "POST",
       "Préstamo registrado. Actualizamos tus recomendaciones.",
+      () => {
+        return this.actualizarPrestamos(true);
+      },
     );
   }
-  devolver(p: Prestamo) {
+  devolver(p: Pick<Prestamo, "id">) {
     return this.modificar(
       "/prestamos/" + p.id + "/devolucion",
       "PATCH",
       "Libro devuelto. Se conserva en tu historial.",
+      () => {
+        return this.actualizarPrestamos(false);
+      },
     );
+  }
+  private async actualizarPrestamos(nuevo: boolean) {
+    const lector = this.lector();
+    try {
+      const d = await api<Pick<Inicio, "activos" | "cuenta">>(
+        this.ruta() + "/movimientos",
+      );
+      if (lector !== this.lector()) return;
+      this.datos.update((actual) => ({
+        ...actual!,
+        ...d,
+        recomendaciones: {
+          ...actual!.recomendaciones,
+          titulos: d.cuenta.titulos,
+        },
+      }));
+      if (this.seccion() === "Mis préstamos" && !this.consulta().trim())
+        void this.cargarPagina(false);
+      if (nuevo) {
+        this.totalFilas.set(0);
+        this.cursor = null;
+        this.datos.update((actual) => ({
+          ...actual!,
+          recomendaciones: { ...actual!.recomendaciones, porPrestamo: [] },
+        }));
+        this.programar([
+          "destello",
+          "comunidad",
+          "tendencia",
+          "buscar",
+          "vista",
+        ]);
+        if (this.fila()) await this.pedirFila(this.fila()!.icono, false);
+        if (this.ficha()) this.cargarMotivos(this.ficha()!.id);
+      }
+    } catch {
+      this.notificar(
+        "El cambio se guardó. Recarga la página para ver tus préstamos.",
+      );
+    }
   }
   guardar(id: number) {
     const esta = this.guardado(id);
@@ -584,6 +1026,22 @@ export class App implements OnDestroy {
       "/guardados/" + id,
       esta ? "DELETE" : "PUT",
       esta ? "Eliminado de Mi lista." : "Guardado en Mi lista.",
+      () => {
+        this.datos.update((d) => ({
+          ...d!,
+          guardados: esta
+            ? d!.guardados.filter((i) => i !== id)
+            : [id, ...d!.guardados],
+        }));
+        if (this.seccion() === "Mi lista") {
+          this.rejilla.update((ids) =>
+            esta ? ids.filter((i) => i !== id) : [id, ...ids],
+          );
+          this.masRejilla.set(
+            this.rejilla().length < this.datos()!.guardados.length,
+          );
+        }
+      },
     );
   }
   @HostListener("document:click", ["$event"])

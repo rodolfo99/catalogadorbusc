@@ -28,9 +28,9 @@ Para cada libro que el lector aún no pidió, divide el producto punto de su vec
 | El viaje de la luz | 0.5390 |
 | Cosmos en miniatura | 0.5373 |
 
-En `Biblioteca.java`, el método `similitudesPerfil` usa `avg(embedding)` y `1 - (embedding <=> centro)` con pgvector. En `Motor.java`, el método `personal` excluye lo que ya pediste, descarta similitudes no positivas y desempata por ID. Un valor más alto indica mayor parecido con el perfil.
+En `Recomendaciones.java`, el método `consultarPerfil` usa `avg(embedding)` y `1 - (embedding <=> centro.v)` con pgvector. PostgreSQL excluye lo que ya pediste, descarta similitudes no positivas y desempata por ID antes de recortar la página. Un valor más alto indica mayor parecido con el perfil. La ruta completa conserva el cálculo de referencia en `Motor.java`.
 
-Si los vectores se están preparando o el modelo está desconectado, `Tfidf.java` representa las fichas por palabras de título, género, temas y resumen. Pondera la frecuencia de cada palabra con `1 + ln((1 + N) / (1 + DF))`, donde N es el total de fichas y DF el número de fichas con esa palabra. Normaliza los vectores y calcula el coseno con el promedio del mismo historial personal. El método de la respuesta cambia entre `tfidf` y `embeddings`.
+Si los vectores se están preparando o el modelo está desconectado, se usan las palabras de título, género, temas y resumen. La vista `pesos_tfidf` de `schema.sql` aplica la misma fórmula de `Tfidf.java`. Pondera la frecuencia de cada palabra con `1 + ln((1 + N) / (1 + DF))`, donde N es el total de fichas y DF el número de fichas con esa palabra. Normaliza los vectores y calcula el coseno con el promedio del historial personal. La respuesta indica el método `tfidf` o `embeddings`.
 
 ## 3. Reconstruir «Lectores con gustos similares»
 
@@ -38,7 +38,7 @@ Cada lector se representa con un vector binario. Un 1 significa que pidió ese t
 
 Imagina que otro lector pidió los libros 10, 20 y 6. Comparte dos de los cuatro títulos de Rodolfo. Su aporte al libro 6 es `2 / √(4 × 3) = 0.5774`. Los libros 10 y 20 se excluyen porque Rodolfo ya los conoce. Si esa persona pide el 6 de nuevo, su voto sigue valiendo lo mismo.
 
-La consulta `comunidad` de `Biblioteca.java` localiza primero a quienes comparten algún libro con el usuario activo. Suma sus aportes por título y envía al cliente solo los resultados agregados. En el conjunto inicial, *Ecos del mañana* recibe 2.5178 puntos de ocho lectores y *La memoria del agua* recibe 2.3469 de siete. La tarjeta muestra cuántos votaron. La ficha explica la suma ponderada, que determina el orden.
+La consulta `consultarComunidad` de `Recomendaciones.java` localiza primero a quienes comparten algún libro con el usuario activo. Suma sus aportes por título y envía al cliente solo los resultados agregados. En el conjunto inicial, *Ecos del mañana* recibe 2.5178 puntos de ocho lectores y *La memoria del agua* recibe 2.3469 de siete. La tarjeta muestra cuántos votaron. La ficha explica la suma ponderada, que determina el orden.
 
 ## 4. Comprobar «Los más prestados»
 
@@ -85,7 +85,7 @@ Cambia a **Rodolfo**. Cada perfil comienza con dos filas como máximo. Pulsa **M
 
 La aplicación ordena por inicio del préstamo descendente y desempata por ID de movimiento descendente. Para cada libro del historial compara sus temas y su descripción con el resto del catálogo. La puntuación combina 65 % de coseno semántico con mínimo cero y 35 % de coseno TF-IDF. Cuando falta el vector se usa TF-IDF. **Libros similares** en la ficha utiliza la misma fórmula. Las filas por préstamo excluyen todos los títulos prestados al lector antes de elegir hasta doce resultados positivos por fila.
 
-La API calcula las similitudes de los libros prestados en una sola consulta de pgvector. Si se repite el título, reutiliza los resultados y conserva cada movimiento con su fecha. Las filas sin candidatos se omiten. El botón aparece si existen más de dos filas con resultados. Abrir una ficha por sí solo no genera una fila.
+La API paginada calcula las sugerencias de los préstamos del lote solicitado. Para contar las filas comprueba la existencia de al menos un candidato válido por título y conserva el conteo en caché. Si se repite el título, reutiliza los resultados y conserva cada movimiento con su fecha. Las filas sin candidatos se omiten. El botón aparece si existen más de dos filas con resultados. Abrir una ficha por sí solo no genera una fila.
 
 ## 7. Comparar el historial personal con los títulos más buscados
 
@@ -98,7 +98,33 @@ El servidor guarda las diez últimas confirmaciones de cada perfil, incluidas la
 
 Para reproducir la fila personal, usa las referencias distintas de la consulta 4 y omite las nulas. Promedia los vectores de esos títulos como en la sección 2. Ordena por coseno y excluye los títulos de referencia y los que el lector ya pidió. Conserva hasta doce afinidades positivas. Cuando Ollama no está disponible se usa TF-IDF.
 
-## 8. Consultar la API de la versión 1.3.1
+## 8. Consultar la API de la versión 1.4.0
+
+Abre la pestaña Red de tu navegador, selecciona **Sofía** y filtra por `/api/`. Desplázate hasta **Porque viste…**. Anota el valor de `cursor` y comprueba que la siguiente petición lo envía al pulsar **Mostrar más**.
+
+~~~bash
+curl -s http://127.0.0.1:8088/api/lectores/2/inicio
+curl -s 'http://127.0.0.1:8088/api/lectores/2/por-prestamo?limite=2'
+curl -s 'http://127.0.0.1:8088/api/lectores/2/para-ti/pagina?desde=12'
+~~~
+
+| Ruta GET precedida por `/api` | Resultado |
+| --- | --- |
+| `/lectores/{id}/inicio` | Destacados, lectores, conteos, pares de IDs de préstamos activos, IDs guardados y estado del modelo |
+| `/lectores/{id}/movimientos` | Conteos e identificadores de movimientos activos después de un préstamo o devolución |
+| `/lectores/{id}/prestamos?activos=true&desde=0` | Hasta 24 movimientos y sus tarjetas. Omite `activos` para incluir los devueltos |
+| `/lectores/{id}/para-ti/pagina?desde=0` y `/lectores/{id}/comunidad?desde=0` | Hasta 12 sugerencias con tarjetas y el indicador `hayMas` |
+| `/populares` y `/mas-buscados` | Los dos conteos globales, hasta diez títulos cada uno |
+| `/lectores/{id}/por-busquedas` | Hasta 12 sugerencias y referencias, sin el texto de las consultas |
+| `/lectores/{id}/historial` | Las diez consultas más recientes de ese perfil |
+| `/lectores/{id}/por-prestamo?limite=2` | `filas`, `total`, `cursor` y tarjetas. El límite admite uno o dos |
+| `/libros?desde=0&genero=Novela`, `/generos` | Página de hasta 24 tarjetas, con género opcional, y lista de filtros disponibles |
+| `/libros/{id}`, `/tarjetas?ids=1,3` | Ficha individual o tarjetas de hasta 24 IDs |
+| `/lectores/{id}/motivos/{libro}` | Explicaciones del título, incluso si sus filas siguen fuera de pantalla |
+
+En `por-prestamo`, el cursor es el ID del último movimiento recibido. Mientras la suma de filas recibidas sea menor que `total`, agrega `&cursor=` seguido del valor recibido. El servidor verifica el lector y continúa por la fecha y el ID del movimiento, en orden descendente. Si cambias de perfil o registras un préstamo, empieza de nuevo sin cursor. En las demás páginas, `desde` indica cuántos elementos se han mostrado.
+
+### Rutas de escritura y compatibilidad
 
 ~~~bash
 curl -s http://127.0.0.1:8088/api/lectores/1/para-ti
@@ -121,10 +147,22 @@ curl -sG http://127.0.0.1:8088/api/buscar --data-urlencode 'q=astronomía' --dat
 | PATCH /api/lectores/{lector}/prestamos/{prestamo}/devolucion | Devolución con el ID del movimiento |
 | PUT o DELETE /api/lectores/{lector}/guardados/{libro} | Guardar o quitar de Mi lista |
 
-En los dos POST de búsqueda el cuerpo JSON admite, por ejemplo, `{"texto":"ciencia","semantica":false}`. La vista previa y la ruta GET de búsqueda son de lectura. En la página del lector, el objeto `busquedas` incluye `limite`, `recientes`, `sugerencias`, `metodo` y `masBuscados`. Cada elemento del ranking contiene `libro` y `cantidad`. En el historial, `libro` identifica qué título suma al conteo y `referencia` indica el que se usa para calcular la afinidad personal.
+En los dos POST de búsqueda el cuerpo JSON admite, por ejemplo, `{"texto":"ciencia","semantica":false}`. La vista previa y la ruta GET de búsqueda son de lectura. La búsqueda textual devuelve hasta 24 IDs, sus `tarjetas` y `hayMas`. Para continuar o filtrar, usa `POST /api/buscar` con el mismo texto, `desde` y el género opcional. Confirma una sola vez y conserva el `idBusqueda` al cambiar de página. Si el título elegido estaba en una página posterior, el servidor comprueba que coincida con el texto antes de asociarlo al historial. En la página del lector, el objeto `busquedas` incluye `limite`, `recientes`, `sugerencias`, `metodo` y `masBuscados`. Cada elemento del ranking contiene `libro` y `cantidad`. En el historial, `libro` identifica qué título suma al conteo y `referencia` indica el que se usa para calcular la afinidad personal.
 
-Desde 1.2.1, `recomendaciones.porPrestamo` contiene las filas ya ordenadas. Cada fila lleva el ID del movimiento (`prestamo`), el ID del título prestado (`origen`), la fecha (`inicio`) y una lista `sugerencias` con `libro` y `puntaje`. En la versión 1.3.1, Angular añade hasta dos filas por pulsación con los datos ya recibidos. La ruta `/para-ti` conserva el cálculo del perfil personal.
+Desde 1.2.1, `recomendaciones.porPrestamo` contiene las filas ya ordenadas. Cada fila lleva el ID del movimiento (`prestamo`), el ID del título prestado (`origen`), la fecha (`inicio`) y una lista `sugerencias` con `libro` y `puntaje`. La versión 1.3.1 desplegaba las filas ya recibidas. Desde la 1.4.0 Angular usa las rutas paginadas. La ruta `/para-ti` conserva la lista completa de puntuaciones personales para otros clientes.
 
 Al migrar otro cliente desde la versión 1.1, lee `recomendaciones.paraTi` como una lista de objetos con `libro` y `puntaje`. Ahora `comunidad` y `populares` contienen objetos en lugar de ID sueltos. Cada elemento de `comunidad` incluye `libro`, `vecinos` y `votos`. En `populares`, cada elemento incluye `libro` y `prestamos`. En el mismo bloque se incluyen `metodo` y `titulos`. Cuando el historial está vacío, el método es `sin_historial` y ambas listas personalizadas están vacías. La página ya no incluye `similares`. Consúltalo en la ruta de cada ficha.
 
 La demo usa un catálogo pequeño y comparaciones exactas. Los préstamos se consultan en cada actualización. El sistema calcula los vectores de los libros una vez y los reutiliza mientras se mantengan el contenido y el modelo.
+
+## 9. Comprobar cachés y comparar índices
+
+La tabla `revisiones` permite detectar cambios incluso cuando provienen de SQL. La vista materializada `pesos_tfidf` se actualiza si cambia el contenido del catálogo. Su construcción inicial y las reconstrucciones recorren el catálogo completo en PostgreSQL. Las solicitudes reutilizan esos pesos y Spring limita el número de páginas y resultados guardados en memoria. El estado de los préstamos, las referencias de búsqueda, el modelo y el catálogo forman parte de las claves según la fila. Guardar un favorito deja las puntuaciones intactas.
+
+La consulta exacta de pgvector puede evaluar muchos candidatos aunque se devuelvan solo doce. Para estudiar una alternativa en la demo con el índice listo, ejecuta este comando en Ubuntu.
+
+~~~bash
+docker compose exec -T db psql -U lumina -d lumina -v ON_ERROR_STOP=1 < guia/evaluar-hnsw.sql
+~~~
+
+El script copia hasta 10,000 vectores de Qwen3 de 1,024 dimensiones a una tabla temporal. Compara los doce vecinos exactos con los recuperados por [HNSW en pgvector](https://github.com/pgvector/pgvector#hnsw) para un máximo de 32 consultas y revierte la transacción. Comprueba que el plan use `prueba_hnsw`. El valor `recall_12` indica qué proporción de vecinos exactos recuperó. Con 32 libros se recuperaron 384 de 384. Para valorar un cambio en una biblioteca real, mide también la latencia, la memoria y la precisión con un catálogo representativo y sus filtros de préstamos.

@@ -56,7 +56,11 @@
             <small>{{ d.busquedas.recientes.length }} de {{ d.busquedas.limite }}</small>
             <button aria-label="Cerrar historial" (click)="cerrarHistorial()"><ico n="cerrar" /></button>
           </div>
-          @if (confirmarBorrado()) {
+          @if (cargandoHistorial()) {
+            <p role="status">Consultando historial…</p>
+          } @else if (errorHistorial()) {
+            <button class="enlace" (click)="abrirHistorial()">Reintentar</button>
+          } @else if (confirmarBorrado()) {
             <p>
               Se borrarán las consultas visibles de {{ nombre() }} y se descontarán de «Los más buscados».
             </p>
@@ -194,7 +198,7 @@
       <div class="aviso">{{ error() }} <button (click)="cargar()">Reintentar</button></div>
     }
     @if (enInicio()) {
-      @let l = libro(portada());
+      @let l = destacado();
       <section class="hero" aria-label="Libros destacados">
         <img class="panorama" [src]="'arte/h' + l.id + '.webp'" alt="" fetchpriority="high" />
         <div class="prologo" aria-live="polite">
@@ -230,56 +234,72 @@
         <p class="solo-voz" role="status">
           {{ cambiando() ? "Cambiando de usuario" : "Recomendaciones de " + nombre() }}
         </p>
-        @for (f of filas(); track f.porPrestamo?.prestamo ?? f.icono) {
-          <section class="fila" [class.por-prestamo]="f.porPrestamo">
-            <div class="cabecera">
-              <h2 #tituloFila [attr.tabindex]="f.porPrestamo ? -1 : null">
-                <ico [n]="f.icono" />{{ f.nombre }}
-              </h2>
-              <div class="controles">
-                @if (!f.porPrestamo) {
-                  <button class="enlace" (click)="mostrarFila(f)">Ver todo</button>
-                }
-                @if (f.ids.length > 3) {
-                  <button
-                    class="circulo"
-                    [attr.aria-label]="'Retroceder en ' + f.nombre"
-                    (click)="desplazar(banda, -1)"
-                  >
-                    <ico n="anterior" />
-                  </button>
-                  <button
-                    class="circulo"
-                    [attr.aria-label]="'Avanzar en ' + f.nombre"
-                    (click)="desplazar(banda, 1)"
-                  >
-                    <ico n="siguiente" />
-                  </button>
+        @for (bloque of bloques(); track bloque.clave) {
+          @if (bloque.fila; as f) {
+            <section class="fila" [class.por-prestamo]="f.porPrestamo">
+              <div class="cabecera">
+                <h2 #tituloFila [attr.tabindex]="f.porPrestamo ? -1 : null">
+                  <ico [n]="f.icono" />{{ f.nombre }}
+                </h2>
+                <div class="controles">
+                  @if (!f.porPrestamo) {
+                    <button class="enlace" (click)="mostrarFila(f)">Ver todo</button>
+                  }
+                  @if (f.ids.length > 3) {
+                    <button
+                      class="circulo"
+                      [attr.aria-label]="'Retroceder en ' + f.nombre"
+                      (click)="desplazar(banda, -1)"
+                    >
+                      <ico n="anterior" />
+                    </button>
+                    <button
+                      class="circulo"
+                      [attr.aria-label]="'Avanzar en ' + f.nombre"
+                      (click)="desplazar(banda, 1)"
+                    >
+                      <ico n="siguiente" />
+                    </button>
+                  }
+                </div>
+              </div>
+              <p class="nota nota-inicial">{{ f.descripcion }}</p>
+              <div class="banda" #banda>
+                @for (id of f.ids.slice(0, 12); track id; let pos = $index) {
+                  <ng-container
+                    [ngTemplateOutlet]="tarjeta"
+                    [ngTemplateOutletContext]="{
+                      $implicit: id,
+                      tipo: f.icono,
+                      prestamo: f.porPrestamo,
+                      pos: pos,
+                    }"
+                  />
                 }
               </div>
-            </div>
-            <p class="nota nota-inicial">{{ f.descripcion }}</p>
-            <div class="banda" #banda>
-              @for (id of f.ids; track id; let pos = $index) {
-                <ng-container
-                  [ngTemplateOutlet]="tarjeta"
-                  [ngTemplateOutletContext]="{
-                    $implicit: id,
-                    tipo: f.icono,
-                    prestamo: f.porPrestamo,
-                    pos: pos,
-                  }"
-                />
-              }
-            </div>
-          </section>
+            </section>
+          } @else {
+            @if (errorFila()) {
+              <div class="aviso">
+                No pudimos consultar esta sección. <button (click)="siguienteFila()">Reintentar</button>
+              </div>
+            } @else {
+              <div #proxima class="proxima" role="status">
+                @if (cargandoFilas()) {
+                  Consultando recomendaciones…
+                }
+              </div>
+            }
+          }
         } @empty {
-          <div class="vacio">
-            Aún no hay préstamos en la biblioteca. Elige un libro en Explorar para empezar.
-          </div>
+          @if (!pendientes().length) {
+            <div class="vacio">
+              Aún no hay préstamos en la biblioteca. Elige un libro en Explorar para empezar.
+            </div>
+          }
         }
         @let prestamos = filasPrestamo();
-        @if (prestamos.total > pasoPrestamos) {
+        @if (prestamos.total > pasoPrestamos && !pendientes().includes("vista")) {
           <div class="mas-prestamos">
             <span id="avance-prestamos" role="status" aria-atomic="true">
               {{ prestamos.visibles.length }} de {{ prestamos.total }} filas
@@ -288,6 +308,7 @@
               class="secundario"
               [class.reducir]="!prestamos.hayMas"
               aria-describedby="avance-prestamos"
+              [disabled]="cargandoFilas() || !!pendientes().length"
               (click)="alternarPrestamos()"
             >
               {{ prestamos.hayMas ? "Mostrar más" : "Mostrar menos" }}
@@ -300,16 +321,16 @@
       <section class="pagina">
         <h1>Mis préstamos</h1>
         <div class="pestanas">
-          <button [class.elegida]="!modoHistorial()" (click)="modoHistorial.set(false)">
+          <button [class.elegida]="!modoHistorial()" (click)="verHistorial(false)">
             Activos ({{ activos().length }})
           </button>
-          <button [class.elegida]="modoHistorial()" (click)="modoHistorial.set(true)">
-            Historial ({{ d.prestamos.length }})
+          <button [class.elegida]="modoHistorial()" (click)="verHistorial(true)">
+            Historial ({{ d.cuenta.movimientos }})
           </button>
         </div>
         <p class="nota">Tus préstamos activos y devueltos ayudan a personalizar tus recomendaciones.</p>
         <div class="movimientos">
-          @for (p of modoHistorial() ? d.prestamos : activos(); track p.id) {
+          @for (p of d.prestamos; track p.id) {
             @let l = libro(p.libro);
             <article class="movimiento">
               <button (click)="ver(l.id)"><img [src]="'arte/' + l.id + '.webp'" [alt]="l.titulo" /></button>
@@ -334,12 +355,23 @@
             </article>
           } @empty {
             <div class="vacio">
-              Todavía no hay préstamos en esta sección.<button class="primario" (click)="ir('Explorar')">
-                Explorar libros
-              </button>
+              @if (cargandoPagina()) {
+                Consultando préstamos…
+              } @else {
+                Todavía no hay préstamos en esta sección.<button class="primario" (click)="ir('Explorar')">
+                  Explorar libros
+                </button>
+              }
             </div>
           }
         </div>
+        @if (hayPagina()) {
+          <div class="mas-prestamos">
+            <button class="secundario" [disabled]="cargandoPagina()" (click)="cargarPagina()">
+              Mostrar más préstamos
+            </button>
+          </div>
+        }
       </section>
     } @else {
       <section class="pagina">
@@ -380,7 +412,9 @@
         @if ((seccion() === "Explorar" || consulta().trim()) && !fila()) {
           <div class="filtros" aria-label="Géneros">
             @for (g of generos(); track g) {
-              <button [class.elegida]="genero() === g" (click)="genero.set(g)">{{ g }}</button>
+              <button [class.elegida]="genero() === g" [disabled]="buscando()" (click)="cambiarGenero(g)">
+                {{ g }}
+              </button>
             }
           </div>
         }
@@ -395,6 +429,15 @@
               />
             }
           </div>
+          @if (hayPagina()) {
+            <div class="mas-prestamos">
+              <button class="secundario" [disabled]="cargandoPagina()" (click)="cargarPagina()">
+                Mostrar más libros
+              </button>
+            </div>
+          }
+        } @else if (cargandoPagina()) {
+          <div class="vacio" role="status">Consultando libros…</div>
         } @else {
           <div class="vacio">
             {{
@@ -451,7 +494,7 @@
               <p>
                 <b>Según tus búsquedas.</b> Su afinidad con los libros encontrados en tus consultas recientes
                 es {{ b.puntaje | number: "1.3-3" }}. Usamos
-                {{ d.busquedas.metodo === "embeddings" ? "vectores de Ollama" : "palabras clave (TF-IDF)" }}.
+                {{ r.metodoBusqueda === "embeddings" ? "vectores de Ollama" : "palabras clave (TF-IDF)" }}.
               </p>
             }
             @if (r.buscado; as b) {
@@ -469,12 +512,7 @@
             @if (r.propia; as propia) {
               <p>
                 <b>Para ti.</b> Comparamos el contenido de este libro con el promedio de tus títulos prestados
-                mediante
-                {{
-                  d.recomendaciones.metodo === "embeddings"
-                    ? "vectores de Ollama"
-                    : "palabras clave (TF-IDF)"
-                }}.
+                mediante {{ r.metodo === "embeddings" ? "vectores de Ollama" : "palabras clave (TF-IDF)" }}.
               </p>
               <div class="puntuaciones">
                 <span>Similitud del coseno</span

@@ -14,7 +14,17 @@ class Api {
 
   private final Busquedas busquedas;
 
-  Api(Biblioteca biblioteca, Ollama ollama, Busquedas busquedas) {
+  private final Catalogo catalogo;
+  private final Recomendaciones recomendaciones;
+
+  Api(
+      Biblioteca biblioteca,
+      Ollama ollama,
+      Busquedas busquedas,
+      Catalogo catalogo,
+      Recomendaciones recomendaciones) {
+    this.catalogo = catalogo;
+    this.recomendaciones = recomendaciones;
     this.busquedas = busquedas;
     this.biblioteca = biblioteca;
     this.ollama = ollama;
@@ -29,7 +39,12 @@ class Api {
       Busquedas.Panel busquedas,
       Ollama.Estado estado) {}
 
-  record Busqueda(List<Integer> libros, boolean semantica, String aviso) {}
+  record Busqueda(
+      List<Integer> libros,
+      boolean semantica,
+      String aviso,
+      List<Catalogo.Tarjeta> tarjetas,
+      boolean hayMas) {}
 
   @GetMapping("/estado")
   Ollama.Estado estado() {
@@ -73,27 +88,28 @@ class Api {
 
   // Para clientes que solo necesitan la selección personal, sin calcular las otras filas.
   @GetMapping("/lectores/{id}/para-ti")
-  @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
   Motor.Perfil personal(@PathVariable int id) {
-    var mios = biblioteca.titulosPrestados(id);
-    return perfilPersonal(biblioteca.libros(), mios, ollama.estado());
+    biblioteca.comprobarLector(id);
+    return recomendaciones.perfilCompleto(id, biblioteca.cuenta(id).titulos());
   }
 
   @GetMapping("/libros/{id}/similares")
   List<Integer> similares(@PathVariable int id) {
-    var libros = biblioteca.libros();
-    if (libros.stream().noneMatch(l -> l.id() == id))
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND);
-    var estado = ollama.estado();
-    return Motor.similares(
-        libros,
-        id,
-        estado.listo() ? biblioteca.similitudesPerfil(Set.of(id), estado.modelo()) : Map.of());
+    catalogo.comprobarLibro(id);
+    return recomendaciones.similares(recomendaciones.contexto(0), id).stream()
+        .map(Motor.Sugerencia::libro)
+        .toList();
   }
 
-  record Consulta(String texto, boolean semantica, Integer libro) {}
+  record Consulta(String texto, boolean semantica, Integer libro, int desde, String genero) {}
 
-  record Confirmada(long idBusqueda, List<Integer> libros, boolean semantica, String aviso) {}
+  record Confirmada(
+      long idBusqueda,
+      List<Integer> libros,
+      boolean semantica,
+      String aviso,
+      List<Catalogo.Tarjeta> tarjetas,
+      boolean hayMas) {}
 
   private String validar(String texto) {
     if (texto == null || texto.length() > 200 || Tfidf.limpio(texto).isEmpty())
@@ -104,7 +120,8 @@ class Api {
   // La vista previa, incluso al escribir con pausas, no guarda movimientos.
   @PostMapping("/buscar")
   Busqueda vistaPrevia(@RequestBody Consulta consulta) {
-    return buscar(validar(consulta.texto()), consulta.semantica());
+    return buscarPagina(
+        validar(consulta.texto()), consulta.semantica(), consulta.desde(), consulta.genero());
   }
 
   @PostMapping("/lectores/{lector}/busquedas")
@@ -112,11 +129,17 @@ class Api {
   Confirmada confirmar(@PathVariable int lector, @RequestBody Consulta consulta) {
     biblioteca.comprobarLector(lector);
     var texto = validar(consulta.texto());
-    var resultado = buscar(texto, consulta.semantica());
+    var resultado = buscarPagina(texto, consulta.semantica(), 0, null);
     var id =
         busquedas.registrar(
             lector, texto, resultado.semantica(), resultado.libros(), consulta.libro());
-    return new Confirmada(id, resultado.libros(), resultado.semantica(), resultado.aviso());
+    return new Confirmada(
+        id,
+        resultado.libros(),
+        resultado.semantica(),
+        resultado.aviso(),
+        resultado.tarjetas(),
+        resultado.hayMas());
   }
 
   @PutMapping("/lectores/{lector}/busquedas/{id}/libros/{libro}")
@@ -132,19 +155,27 @@ class Api {
   }
 
   @GetMapping("/buscar")
-  Busqueda buscar(@RequestParam String q, @RequestParam(defaultValue = "false") boolean semantica) {
-    if (q.isBlank() || q.length() > 200) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+  Busqueda buscar(
+      @RequestParam String q,
+      @RequestParam(defaultValue = "false") boolean semantica,
+      @RequestParam(defaultValue = "0") int desde,
+      @RequestParam(required = false) String genero) {
+    return buscarPagina(validar(q), semantica, desde, genero);
+  }
+
+  private Busqueda buscarPagina(String q, boolean semantica, int desde, String genero) {
+    String aviso = "";
     if (semantica) {
       try {
-        return new Busqueda(ollama.buscar(q), true, "");
+        var ids = ollama.buscar(q);
+        return new Busqueda(ids, true, "", catalogo.tarjetas(ids), false);
       } catch (org.springframework.web.client.RestClientException | IllegalStateException ex) {
-        return new Busqueda(
-            Tfidf.buscar(biblioteca.libros(), q),
-            false,
-            "La búsqueda semántica no está disponible. Mostramos coincidencias de texto.");
+        aviso = "La búsqueda semántica no está disponible. Mostramos coincidencias de texto.";
       }
     }
-    return new Busqueda(Tfidf.buscar(biblioteca.libros(), q), false, "");
+    var pagina = catalogo.buscar(q, genero, desde);
+    return new Busqueda(
+        pagina.items(), false, aviso, catalogo.tarjetas(pagina.items()), pagina.hayMas());
   }
 
   @PostMapping("/lectores/{lector}/prestamos/{libro}")
