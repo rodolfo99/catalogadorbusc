@@ -1,6 +1,7 @@
 """Comprueba los servicios a través del mismo puerto que usa Angular. Sin paquetes externos."""
 import argparse
 import json
+import math
 from urllib.request import urlopen, Request
 from urllib.error import HTTPError
 
@@ -93,7 +94,12 @@ for lector in datos['lectores']:
     # Si justo terminó la indexación, repite la comparación con el nuevo método.
     if personal['metodo'] != rec['metodo']:
         rec = api(ruta)['recomendaciones']
-    assert personal == {k: rec[k] for k in ('paraTi', 'titulos', 'metodo')}
+    assert all(personal[k] == rec[k] for k in ('titulos', 'metodo'))
+    assert len(personal['paraTi']) == len(rec['paraTi'])
+    for actual, referencia in zip(personal['paraTi'], rec['paraTi']):
+        assert actual['libro'] == referencia['libro']
+        # PostgreSQL y Java pueden acumular los mismos productos en distinto orden.
+        assert math.isclose(actual['puntaje'], referencia['puntaje'], rel_tol=1e-12, abs_tol=1e-12)
     if not leidos:
         assert rec['metodo'] == 'sin_historial' and not rec['paraTi'] and not rec['comunidad']
     elif args.ollama or args.cpu:

@@ -28,8 +28,10 @@ class Busquedas {
 
   private final JdbcClient sql;
   private final Biblioteca biblioteca;
+  private final Catalogo catalogo;
 
-  Busquedas(JdbcClient sql, Biblioteca biblioteca) {
+  Busquedas(JdbcClient sql, Biblioteca biblioteca, Catalogo catalogo) {
+    this.catalogo = catalogo;
     this.sql = sql;
     this.biblioteca = biblioteca;
   }
@@ -63,7 +65,14 @@ class Busquedas {
   @Transactional
   public long registrar(
       int lector, String texto, boolean semantica, List<Integer> resultados, Integer elegido) {
-    var titulo = objetivo(texto, resultados, elegido, biblioteca.libros());
+    // Un resultado de una página posterior se comprueba contra la misma consulta.
+    var titulo = elegido == null ? catalogo.tituloExacto(texto, resultados, semantica) : elegido;
+    if (titulo != null && !resultados.contains(titulo)) {
+      if (semantica || !catalogo.coincide(texto, titulo))
+        throw new ResponseStatusException(BAD_REQUEST);
+      resultados = new ArrayList<>(resultados);
+      resultados.add(titulo);
+    }
     var ids = resultados.stream().map(Object::toString).collect(Collectors.joining(",", "{", "}"));
     bloquearLector(lector);
     long id =
@@ -98,7 +107,8 @@ class Busquedas {
     return id;
   }
 
-  void elegir(int lector, long busqueda, int libro) {
+  @Transactional
+  public void elegir(int lector, long busqueda, int libro) {
     // Un resultado abierto después de confirmar no crea una búsqueda adicional.
     int filas =
         sql.sql(
@@ -109,7 +119,24 @@ class Busquedas {
                 """)
             .params(libro, busqueda, lector, libro)
             .update();
-    if (filas == 0) throw new ResponseStatusException(NOT_FOUND);
+    if (filas == 0) {
+      var texto =
+          sql.sql(
+                  """
+                  SELECT texto FROM busquedas WHERE id=? AND lector=? AND NOT semantica
+                    AND EXISTS (SELECT FROM lectores WHERE id=? AND visible) FOR UPDATE
+                  """)
+              .params(busqueda, lector, lector)
+              .query(String.class)
+              .optional();
+      if (texto.isEmpty() || !catalogo.coincide(texto.get(), libro))
+        throw new ResponseStatusException(NOT_FOUND);
+      sql.sql(
+              "UPDATE busquedas SET resultados=array_append(resultados,?),libro=coalesce(libro,?)"
+                  + " WHERE id=? AND lector=? AND libro IS NULL")
+          .params(libro, libro, busqueda, lector)
+          .update();
+    }
   }
 
   @Transactional
@@ -118,7 +145,20 @@ class Busquedas {
     sql.sql("DELETE FROM busquedas WHERE lector=?").param(lector).update();
   }
 
-  private List<Reciente> recientes(int lector) {
+  List<Integer> referencias(int lector) {
+    return sql.sql(
+            """
+            SELECT referencia FROM (
+              SELECT coalesce(libro,resultados[1]) AS referencia,id FROM busquedas
+              WHERE lector=? ORDER BY id DESC LIMIT 10
+            ) b WHERE referencia IS NOT NULL GROUP BY referencia ORDER BY max(id) DESC
+            """)
+        .param(lector)
+        .query(Integer.class)
+        .list();
+  }
+
+  List<Reciente> recientes(int lector) {
     return sql.sql(
             """
             SELECT id, texto, semantica, fecha, libro, coalesce(libro, resultados[1]) AS referencia
@@ -129,7 +169,7 @@ class Busquedas {
         .list();
   }
 
-  private List<Buscado> masBuscados() {
+  List<Buscado> masBuscados() {
     return sql.sql(
             """
             SELECT libro, cantidad FROM totales_busquedas ORDER BY cantidad DESC, libro LIMIT 10

@@ -28,13 +28,19 @@ class Ollama {
   final String modelo;
   private final boolean descargar;
   private volatile Estado estado;
+  private final Indices indices;
+  private volatile long catalogoListo = -1;
+  private long vectoresListos = -1;
+  private String digestListo = "";
 
   Ollama(
       @Value("${lumina.ollama}") String url,
       @Value("${lumina.modelo}") String modelo,
       @Value("${lumina.descargar}") boolean descargar,
       Biblioteca biblioteca,
-      JdbcClient sql) {
+      JdbcClient sql,
+      Indices indices) {
+    this.indices = indices;
     this.biblioteca = biblioteca;
     this.sql = sql;
     this.modelo = modelo;
@@ -48,6 +54,10 @@ class Ollama {
 
   Estado estado() {
     return estado;
+  }
+
+  boolean listo(long catalogo) {
+    return estado.listo() && catalogoListo == catalogo;
   }
 
   private String digest() {
@@ -81,10 +91,10 @@ class Ollama {
   @Scheduled(initialDelay = 1500, fixedDelay = 30000)
   void sincronizar() {
     try {
-      var libros = biblioteca.libros();
+      var revision = indices.version();
       String version = digest();
       if (version.isBlank() && descargar) {
-        estado = new Estado(modelo, "descargando", 0, libros.size(), 0);
+        estado = new Estado(modelo, "descargando", 0, total(), 0);
         log.info("Descargando el modelo {} en el volumen de Ollama", modelo);
         var larga = new SimpleClientHttpRequestFactory();
         larga.setConnectTimeout(Duration.ofSeconds(5));
@@ -101,7 +111,12 @@ class Ollama {
         version = digest();
       }
       if (version.isBlank()) throw new IllegalStateException("Modelo pendiente de descarga");
-      indexar(libros, version);
+      if (revision.catalogo() != catalogoListo
+          || revision.vectores() != vectoresListos
+          || !version.equals(digestListo)
+          || !estado.listo()) {
+        indexar(revision.catalogo(), version);
+      }
     } catch (RuntimeException e) {
       estado =
           new Estado(modelo, "sin conexión", estado.listos(), estado.total(), estado.dimensiones());
@@ -109,40 +124,79 @@ class Ollama {
     }
   }
 
-  private void indexar(List<Libro> libros, String version) {
-    var pendientes = new ArrayList<Libro>();
-    var existentes = new HashMap<Integer, String>();
+  private int total() {
+    return sql.sql("SELECT count(*) FROM libros").query(Integer.class).single();
+  }
+
+  record Pendiente(int id, String contenido) {}
+
+  private void indexar(long revision, String version) {
+    int total = total();
+    String contenido = "titulo || '. ' || genero || '. ' || temas || '. ' || resumen";
+    String filtro =
+        "embedding IS NULL OR modelo IS DISTINCT FROM :modelo OR firma IS DISTINCT FROM"
+            + " (:version || '|' || "
+            + contenido
+            + ")";
+    int faltan =
+        sql.sql("SELECT count(*) FROM libros WHERE " + filtro)
+            .param("modelo", modelo)
+            .param("version", version)
+            .query(Integer.class)
+            .single();
+    int n = total - faltan;
     int dimension =
         sql.sql(
-                "SELECT id,firma,vector_dims(embedding) FROM libros WHERE modelo=? AND embedding IS"
-                    + " NOT NULL")
+                "SELECT vector_dims(embedding) FROM libros WHERE modelo=? AND embedding IS NOT NULL"
+                    + " LIMIT 1")
             .param(modelo)
-            .query(
-                rs -> {
-                  int d = 0;
-                  while (rs.next()) {
-                    existentes.put(rs.getInt(1), rs.getString(2));
-                    d = rs.getInt(3);
-                  }
-                  return d;
-                });
-    for (var l : libros)
-      if (!(version + "|" + l.contenido()).equals(existentes.get(l.id()))) pendientes.add(l);
-    int n = libros.size() - pendientes.size();
-    for (int i = 0; i < pendientes.size(); i += 4) {
-      estado = new Estado(modelo, "indexando", n, libros.size(), dimension);
-      var lote = pendientes.subList(i, Math.min(i + 4, pendientes.size()));
-      var embeddings = vectores(lote.stream().map(Libro::contenido).toList());
+            .query(Integer.class)
+            .optional()
+            .orElse(0);
+    long ultimo = (long) Integer.MIN_VALUE - 1;
+    while (n < total) {
+      estado = new Estado(modelo, "indexando", n, total, dimension);
+      var lote =
+          sql.sql(
+                  "SELECT id,"
+                      + contenido
+                      + " AS contenido FROM libros WHERE id>:ultimo AND ("
+                      + filtro
+                      + ") ORDER BY id LIMIT 4")
+              .param("ultimo", ultimo)
+              .param("modelo", modelo)
+              .param("version", version)
+              .query(Pendiente.class)
+              .list();
+      if (lote.isEmpty()) break;
+      ultimo = lote.getLast().id();
+      var embeddings = vectores(lote.stream().map(Pendiente::contenido).toList());
       for (int j = 0; j < lote.size(); j++) {
         var l = lote.get(j);
         dimension = embeddings.get(j).size();
-        sql.sql("UPDATE libros SET embedding=CAST(? AS vector), modelo=?, firma=? WHERE id=?")
-            .params(embeddings.get(j).toString(), modelo, version + "|" + l.contenido(), l.id())
+        sql.sql(
+                "UPDATE libros SET embedding=CAST(? AS vector),modelo=?,firma=? WHERE id=? AND ("
+                    + contenido
+                    + ")=?")
+            .params(
+                embeddings.get(j).toString(),
+                modelo,
+                version + "|" + l.contenido(),
+                l.id(),
+                l.contenido())
             .update();
         n++;
       }
     }
-    estado = new Estado(modelo, "listo", n, libros.size(), dimension);
-    if (!pendientes.isEmpty()) log.info("Índice completo: {} libros, {} dimensiones", n, dimension);
+    var fin = indices.version();
+    if (fin.catalogo() != revision) {
+      estado = new Estado(modelo, "indexando", 0, total(), dimension);
+      return;
+    }
+    catalogoListo = revision;
+    vectoresListos = fin.vectores();
+    digestListo = version;
+    estado = new Estado(modelo, "listo", total, total, dimension);
+    if (faltan > 0) log.info("Índice completo: {} libros, {} dimensiones", n, dimension);
   }
 }

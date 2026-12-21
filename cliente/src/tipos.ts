@@ -1,8 +1,10 @@
-export interface Libro {
+export interface Tarjeta {
   id: number;
   titulo: string;
   autor: string;
   genero: string;
+}
+export interface Libro extends Tarjeta {
   anio: number;
   paginas: number;
   temas: string;
@@ -48,29 +50,66 @@ export interface Reciente {
   libro: number | null;
   referencia: number | null;
 }
-export interface Datos {
+export interface Inicio {
+  lectores: { id: number; nombre: string }[];
+  libros: Libro[];
+  activos: Pick<Prestamo, "id" | "libro">[];
+  cuenta: { movimientos: number; titulos: number };
+  guardados: number[];
+  estado: Estado;
+}
+export interface Pagina<T> {
+  items: T[];
+  hayMas: boolean;
+}
+export interface Grupo<T> extends Pagina<T> {
+  libros: Tarjeta[];
+}
+export interface Afinidades extends Grupo<Sugerencia> {
+  metodo: Metodo;
+  referencias: number[];
+}
+export type Metodo = "embeddings" | "tfidf" | "sin_historial";
+export type Buscado = { libro: number; cantidad: number };
+export interface Lote {
+  filas: PorPrestamo[];
+  libros: Tarjeta[];
+  total: number;
+  cursor: number | null;
+}
+export interface Motivos {
+  propia: Sugerencia | null;
+  comunidad: Comunitaria | null;
+  popular: Popular | null;
+  puesto: number;
+  busqueda: Sugerencia | null;
+  buscado: Buscado | null;
+  ranking: number;
+  metodo: Metodo;
+  metodoBusqueda: Metodo;
+}
+export interface Datos extends Inicio {
   busquedas: {
     limite: number;
     recientes: Reciente[];
     sugerencias: Sugerencia[];
-    metodo: 'embeddings' | 'tfidf' | 'sin_historial';
-    masBuscados: { libro: number; cantidad: number }[];
+    metodo: Metodo;
+    masBuscados: Buscado[];
+    referencias: number[];
   };
-  lectores: { id: number; nombre: string }[];
-  libros: Libro[];
   prestamos: Prestamo[];
-  guardados: number[];
   recomendaciones: {
     paraTi: Sugerencia[];
-    metodo: 'embeddings' | 'tfidf' | 'sin_historial';
+    metodo: Metodo;
     titulos: number;
     comunidad: Comunitaria[];
     populares: Popular[];
     porPrestamo: PorPrestamo[];
   };
-  estado: Estado;
 }
 export interface Resultado {
+  tarjetas: Tarjeta[];
+  hayMas: boolean;
   idBusqueda?: number;
   libros: number[];
   semantica: boolean;
@@ -80,7 +119,13 @@ export interface Fila {
   nombre: string;
   ids: number[];
   descripcion: string;
-  icono: 'destello' | 'comunidad' | 'tendencia' | 'vista' | 'buscar' | 'popular';
+  icono:
+    | "destello"
+    | "comunidad"
+    | "tendencia"
+    | "vista"
+    | "buscar"
+    | "popular";
   porPrestamo?: PorPrestamo;
 }
-export type Seccion = 'Inicio' | 'Explorar' | 'Mi lista' | 'Mis préstamos';
+export type Seccion = "Inicio" | "Explorar" | "Mi lista" | "Mis préstamos";

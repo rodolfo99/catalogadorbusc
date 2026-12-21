@@ -45,15 +45,6 @@ class Biblioteca {
     if (!visible) throw new ResponseStatusException(NOT_FOUND);
   }
 
-  Set<Integer> titulosPrestados(int lector) {
-    comprobarLector(lector);
-    return new TreeSet<>(
-        sql.sql("SELECT DISTINCT libro FROM prestamos WHERE lector=?")
-            .param(lector)
-            .query(Integer.class)
-            .list());
-  }
-
   void comprobar(int lector, int libro) {
     if (!sql.sql(
             """
@@ -63,6 +54,40 @@ class Biblioteca {
         .params(lector, libro)
         .query(Boolean.class)
         .single()) throw new ResponseStatusException(NOT_FOUND);
+  }
+
+  record Activo(long id, int libro) {}
+
+  List<Activo> activos(int lector) {
+    return sql.sql(
+            "SELECT id,libro FROM prestamos WHERE lector=? AND devolucion IS NULL"
+                + " ORDER BY inicio DESC,id DESC")
+        .param(lector)
+        .query(Activo.class)
+        .list();
+  }
+
+  record Cuenta(long movimientos, int titulos) {}
+
+  Cuenta cuenta(int lector) {
+    return sql.sql(
+            "SELECT count(*) AS movimientos,count(DISTINCT libro)::int AS titulos FROM prestamos"
+                + " WHERE lector=?")
+        .param(lector)
+        .query(Cuenta.class)
+        .single();
+  }
+
+  Catalogo.Pagina<Prestamo> historial(int lector, int desde, boolean activos) {
+    var datos =
+        sql.sql(
+                "SELECT id,libro,inicio,devolucion FROM prestamos WHERE lector=? "
+                    + (activos ? "AND devolucion IS NULL " : "")
+                    + "ORDER BY inicio DESC,id DESC LIMIT ? OFFSET ?")
+            .params(lector, Catalogo.PAGINA + 1, Catalogo.desde(desde))
+            .query(Prestamo.class)
+            .list();
+    return Catalogo.Pagina.de(datos, Catalogo.PAGINA);
   }
 
   List<Prestamo> prestamos(int lector) {
@@ -77,7 +102,7 @@ class Biblioteca {
   }
 
   List<Integer> guardados(int lector) {
-    return sql.sql("SELECT libro FROM guardados WHERE lector=? ORDER BY fecha DESC")
+    return sql.sql("SELECT libro FROM guardados WHERE lector=? ORDER BY fecha DESC, libro")
         .param(lector)
         .query(Integer.class)
         .list();
