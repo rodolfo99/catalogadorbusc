@@ -75,10 +75,6 @@ RETURN btrim(regexp_replace(
   regexp_replace(lower(normalize($1, NFD) COLLATE "C"), '[' || chr(768) || '-' || chr(879) || ']', '', 'g'),
   '[^a-z0-9]+', ' ', 'g'));
 
-CREATE INDEX IF NOT EXISTS libros_texto ON libros USING gin
-  (lumina_limpio(titulo || ' ' || genero || ' ' || temas || ' ' || resumen || ' ' || autor) gin_trgm_ops);
-CREATE INDEX IF NOT EXISTS libros_titulo ON libros(lumina_limpio(titulo));
-
 -- Las revisiones se actualizan en la misma transacción que los datos, incluso
 -- cuando los cambios llegan por SQL desde fuera de Spring.
 CREATE TABLE IF NOT EXISTS revisiones(clave text PRIMARY KEY, valor bigint NOT NULL);
@@ -90,9 +86,20 @@ BEGIN
   UPDATE revisiones SET valor=valor+1 WHERE clave=TG_ARGV[0];
   RETURN NULL;
 END';
+-- Un COPY de muchas fichas solo incrementa la revisión una vez. Las semillas
+-- que ya existen no generan altas al reiniciar.
+CREATE OR REPLACE FUNCTION lumina_altas() RETURNS trigger LANGUAGE plpgsql AS '
+BEGIN
+  IF EXISTS(SELECT FROM altas) THEN
+    UPDATE revisiones SET valor=valor+1 WHERE clave=''catalogo'';
+  END IF;
+  RETURN NULL;
+END';
+CREATE OR REPLACE TRIGGER altas_catalogo AFTER INSERT ON libros
+  REFERENCING NEW TABLE AS altas FOR EACH STATEMENT EXECUTE FUNCTION lumina_altas();
 CREATE OR REPLACE TRIGGER cambio_catalogo
-  AFTER INSERT OR DELETE OR UPDATE OF titulo,genero,temas,resumen ON libros
-  FOR EACH ROW EXECUTE FUNCTION lumina_cambio('catalogo');
+  AFTER DELETE OR UPDATE OF id,titulo,genero,temas,resumen ON libros
+  FOR EACH STATEMENT EXECUTE FUNCTION lumina_cambio('catalogo');
 CREATE OR REPLACE TRIGGER cambio_vectores
   AFTER UPDATE OF embedding,modelo,firma ON libros
   FOR EACH STATEMENT EXECUTE FUNCTION lumina_cambio('vectores');
@@ -106,23 +113,123 @@ CREATE OR REPLACE TRIGGER cambio_acumuladas
   AFTER INSERT OR DELETE OR UPDATE OR TRUNCATE ON busquedas_acumuladas
   FOR EACH STATEMENT EXECUTE FUNCTION lumina_cambio('busquedas');
 
--- Un peso normalizado por par (libro, término). Se reutiliza entre lectores.
--- Solo se reconstruye al cambiar el contenido que participa en el TF-IDF.
-CREATE MATERIALIZED VIEW IF NOT EXISTS pesos_tfidf AS
-WITH frecuencia AS (
-  SELECT l.id AS libro, termino, count(*)::float8 AS tf
-  FROM libros l CROSS JOIN LATERAL string_to_table(
-    lumina_limpio(l.titulo || ' ' || l.genero || ' ' || l.temas || ' ' || l.resumen), ' '
-  ) AS t(termino)
-  WHERE length(termino)>1 AND termino <> ALL(string_to_array(
-    'un una unos unas en con como de del la las el los que y por lo se es son o su a al entre sus para tras desde le cada donde ha sobre mas sin hasta quien vez muy hay', ' '))
-  GROUP BY l.id, termino
-), bruto AS (
-  SELECT libro, termino, tf * (1 + ln((1.0::float8 + (SELECT count(*) FROM libros)) /
-    (1 + count(*) OVER (PARTITION BY termino)))) AS valor
-  FROM frecuencia
+-- Los préstamos de otro lector solo invalidan las filas de comunidad y popularidad.
+ALTER TABLE lectores ADD COLUMN IF NOT EXISTS revision_prestamos bigint NOT NULL DEFAULT 0;
+CREATE OR REPLACE FUNCTION lumina_historial() RETURNS trigger LANGUAGE plpgsql AS '
+BEGIN
+  IF TG_OP=''TRUNCATE'' THEN
+    UPDATE lectores SET revision_prestamos=revision_prestamos+1;
+  ELSE
+    UPDATE lectores SET revision_prestamos=revision_prestamos+1
+      WHERE id=OLD.lector OR id=NEW.lector;
+  END IF;
+  RETURN NULL;
+END';
+CREATE OR REPLACE TRIGGER historial_lector
+  AFTER INSERT OR DELETE OR UPDATE OF lector,libro,inicio ON prestamos
+  FOR EACH ROW EXECUTE FUNCTION lumina_historial();
+CREATE OR REPLACE TRIGGER vaciar_historial
+  AFTER TRUNCATE ON prestamos FOR EACH STATEMENT EXECUTE FUNCTION lumina_historial();
+
+-- El texto se normaliza una vez al editar la ficha. La columna de autor
+-- participa en la búsqueda, pero queda fuera del cálculo de afinidad.
+CREATE TABLE IF NOT EXISTS texto_catalogo(
+  id integer PRIMARY KEY REFERENCES libros ON UPDATE CASCADE ON DELETE CASCADE,
+  titulo text NOT NULL, genero text NOT NULL, contenido text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pendientes_tfidf(libro integer PRIMARY KEY);
+CREATE OR REPLACE FUNCTION lumina_texto() RETURNS trigger LANGUAGE plpgsql AS '
+BEGIN
+  IF TG_OP<>''DELETE'' THEN
+    INSERT INTO texto_catalogo VALUES (NEW.id,lumina_limpio(NEW.titulo),NEW.genero,
+      lumina_limpio(concat_ws('' '',NEW.titulo,NEW.genero,NEW.temas,NEW.resumen,NEW.autor)))
+    ON CONFLICT(id) DO UPDATE SET titulo=excluded.titulo,genero=excluded.genero,contenido=excluded.contenido;
+  END IF;
+  IF TG_OP=''UPDATE'' AND (OLD.id,OLD.titulo,OLD.genero,OLD.temas,OLD.resumen)
+    IS NOT DISTINCT FROM (NEW.id,NEW.titulo,NEW.genero,NEW.temas,NEW.resumen) THEN
+    RETURN NULL;
+  END IF;
+  IF TG_OP<>''INSERT'' THEN
+    INSERT INTO pendientes_tfidf VALUES (OLD.id) ON CONFLICT(libro) DO UPDATE SET libro=excluded.libro;
+  END IF;
+  IF TG_OP=''INSERT'' OR (TG_OP=''UPDATE'' AND NEW.id<>OLD.id) THEN
+    INSERT INTO pendientes_tfidf VALUES (NEW.id) ON CONFLICT(libro) DO UPDATE SET libro=excluded.libro;
+  END IF;
+  RETURN NULL;
+END';
+CREATE OR REPLACE TRIGGER actualizar_texto
+  AFTER INSERT OR DELETE OR UPDATE OF id,titulo,genero,temas,resumen,autor ON libros
+  FOR EACH ROW EXECUTE FUNCTION lumina_texto();
+
+-- Migración reanudable desde 1.4. Cargar una sola vez las fichas existentes.
+WITH nuevas AS (
+  INSERT INTO texto_catalogo
+    SELECT id,lumina_limpio(titulo),genero,lumina_limpio(concat_ws(' ',titulo,genero,temas,resumen,autor))
+    FROM libros l WHERE NOT EXISTS (SELECT FROM texto_catalogo t WHERE t.id=l.id)
+    ON CONFLICT DO NOTHING RETURNING id
 )
-SELECT libro, termino, valor / sqrt(sum(valor*valor) OVER (PARTITION BY libro)) AS peso
-FROM bruto WITH NO DATA;
-CREATE UNIQUE INDEX IF NOT EXISTS pesos_libro ON pesos_tfidf(libro, termino) INCLUDE (peso);
-CREATE INDEX IF NOT EXISTS pesos_termino ON pesos_tfidf(termino, libro) INCLUDE (peso);
+INSERT INTO pendientes_tfidf SELECT id FROM nuevas ON CONFLICT DO NOTHING;
+CREATE INDEX IF NOT EXISTS catalogo_contenido ON texto_catalogo USING gin(contenido gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS catalogo_titulo ON texto_catalogo(titulo);
+DROP INDEX IF EXISTS libros_texto;
+DROP INDEX IF EXISTS libros_titulo;
+
+-- La cola guarda también los identificadores eliminados. La actualización de
+-- frecuencias y la publicación de su revisión forman una sola transacción.
+CREATE TABLE IF NOT EXISTS terminos_tfidf(
+  libro integer NOT NULL, termino text NOT NULL, tf integer NOT NULL,
+  PRIMARY KEY(libro,termino)
+);
+CREATE INDEX IF NOT EXISTS terminos_por_palabra ON terminos_tfidf(termino,libro);
+CREATE TABLE IF NOT EXISTS documentos_tfidf(termino text PRIMARY KEY, df bigint NOT NULL);
+INSERT INTO revisiones VALUES ('documentos',0) ON CONFLICT DO NOTHING;
+UPDATE revisiones SET valor=-1 WHERE clave='tfidf' AND valor>=0 AND EXISTS (SELECT FROM pendientes_tfidf);
+DROP MATERIALIZED VIEW IF EXISTS pesos_tfidf;
+-- Para cada documento se guarda la norma al tamaño N0 y los dos
+-- coeficientes para ajustarla si cambia el tamaño del catálogo.
+CREATE TABLE IF NOT EXISTS normas_tfidf(
+  libro integer PRIMARY KEY, n0 bigint NOT NULL,
+  constante float8 NOT NULL, lineal float8 NOT NULL, cuadratico float8 NOT NULL
+);
+CREATE OR REPLACE VIEW pesos_actuales AS
+WITH ajuste AS (
+  SELECT libro,constante,lineal,cuadratico,ln((1.0::float8+
+    (SELECT valor FROM revisiones WHERE clave='documentos'))/(1+n0)) AS d
+  FROM normas_tfidf
+)
+SELECT libro,termino,tf*(1+ln((1.0::float8+
+    (SELECT valor FROM revisiones WHERE clave='documentos'))/(1+df))) /
+    sqrt(constante+d*(lineal+d*cuadratico)) AS peso
+FROM terminos_tfidf JOIN documentos_tfidf USING(termino) JOIN ajuste USING(libro);
+
+-- Una lista de candidatos por ficha. Se filtra el historial al servirla.
+CREATE TABLE IF NOT EXISTS afines(
+  origen integer PRIMARY KEY REFERENCES libros ON DELETE CASCADE,
+  catalogo bigint NOT NULL, vectores bigint NOT NULL,
+  ids integer[] NOT NULL, puntajes float8[] NOT NULL,
+  CHECK(cardinality(ids)=cardinality(puntajes) AND cardinality(ids)<=50)
+);
+CREATE TABLE IF NOT EXISTS indexacion(
+  id boolean PRIMARY KEY DEFAULT true CHECK(id),
+  activa boolean NOT NULL DEFAULT false, pausada boolean NOT NULL DEFAULT false,
+  fase text NOT NULL DEFAULT 'automática', ollama text NOT NULL DEFAULT 'esperando', modelo text, listos integer NOT NULL DEFAULT 0,
+  dimension integer NOT NULL DEFAULT 0, total integer NOT NULL DEFAULT 0,
+  catalogo bigint DEFAULT -1, vectores bigint DEFAULT -1,
+  ultimo bigint NOT NULL DEFAULT -2147483649, actualizado timestamptz NOT NULL DEFAULT now()
+);
+INSERT INTO indexacion(id) VALUES (true) ON CONFLICT DO NOTHING;
+
+-- Solo se registra una portada tras publicar el JPEG en el volumen compartido.
+CREATE TABLE IF NOT EXISTS portadas(
+  libro integer PRIMARY KEY REFERENCES libros ON DELETE CASCADE,
+  archivo text NOT NULL
+);
+ALTER TABLE indexacion ADD COLUMN IF NOT EXISTS pausa_portadas boolean NOT NULL DEFAULT false;
+CREATE OR REPLACE FUNCTION lumina_cambio_portada() RETURNS trigger LANGUAGE plpgsql AS '
+BEGIN
+  DELETE FROM portadas WHERE libro=OLD.id;
+  RETURN NULL;
+END';
+CREATE OR REPLACE TRIGGER cambio_portada AFTER UPDATE OF titulo,autor,genero ON libros
+  FOR EACH ROW WHEN ((OLD.titulo,OLD.autor,OLD.genero) IS DISTINCT FROM (NEW.titulo,NEW.autor,NEW.genero))
+  EXECUTE FUNCTION lumina_cambio_portada();

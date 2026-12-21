@@ -1,5 +1,8 @@
 package mx.atlas;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
+
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public record Libro(
     int id,
     String titulo,
@@ -8,7 +11,8 @@ public record Libro(
     int anio,
     int paginas,
     String temas,
-    String resumen) {
+    String resumen,
+    String portada) {
   String contenido() {
     return titulo + ". " + genero + ". " + temas + ". " + resumen;
   }

@@ -21,13 +21,7 @@ class Biblioteca {
   record Prestamo(long id, int libro, Instant inicio, Instant devolucion) {}
 
   List<Libro> libros() {
-    return sql.sql(
-            """
-            SELECT id, titulo, autor, genero, anio, paginas, temas, resumen
-            FROM libros ORDER BY id
-            """)
-        .query(Libro.class)
-        .list();
+    return sql.sql(Catalogo.FICHA + "ORDER BY id").query(Libro.class).list();
   }
 
   List<Lector> lectores() {
@@ -246,7 +240,23 @@ class Biblioteca {
         .list();
   }
 
-  List<Integer> buscarVector(String vector, String modelo) {
+  List<Integer> buscarVector(String vector, String modelo, boolean acelerado) {
+    if (acelerado) {
+      var ids =
+          sql.sql(
+                  """
+                  WITH cercanos AS MATERIALIZED (
+                    SELECT id,embedding FROM libros WHERE modelo=:modelo AND vector_dims(embedding)=1024
+                    ORDER BY embedding::halfvec(1024) <=> CAST(:q AS halfvec(1024)) LIMIT 144
+                  )
+                  SELECT id FROM cercanos ORDER BY embedding <=> CAST(:q AS vector),id LIMIT 12
+                  """)
+              .param("modelo", modelo)
+              .param("q", vector)
+              .query(Integer.class)
+              .list();
+      if (ids.size() == 12) return ids;
+    }
     return sql.sql(
             """
             SELECT id FROM libros WHERE embedding IS NOT NULL AND modelo=?

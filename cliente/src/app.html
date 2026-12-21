@@ -121,12 +121,24 @@
     </div>
   </header>
 
+  <ng-template #caratula let-l let-detalle="detalle">
+    @if (l.portada) {
+      <img [class.tapa]="detalle" [src]="l.portada" loading="lazy" [alt]="l.titulo" />
+    } @else if (l.id >= 1 && l.id <= 32) {
+      <img [class.tapa]="detalle" [src]="'arte/' + l.id + '.webp'" loading="lazy" [alt]="l.titulo" />
+    } @else {
+      <span class="tipografica" [class.tapa]="detalle" [style.--tono]="(l.id * 47) % 360">
+        <span>{{ l.titulo }}</span>
+      </span>
+    }
+  </ng-template>
+
   <ng-template #tarjeta let-id let-tipo="tipo" let-prestamo="prestamo" let-pos="pos">
     @let l = libro(id);
     <article class="tarjeta">
       <button class="abrir" (click)="ver(id, prestamo)" [attr.aria-label]="l.titulo + ' · ' + l.autor">
         <div class="cubierta">
-          <img [src]="'arte/' + id + '.webp'" loading="lazy" [alt]="l.titulo" />
+          <ng-container [ngTemplateOutlet]="caratula" [ngTemplateOutletContext]="{ $implicit: l }" />
           @if (tipo === "tendencia" || tipo === "popular") {
             <span class="puesto">#{{ pos + 1 }}</span>
           }
@@ -333,7 +345,9 @@
           @for (p of d.prestamos; track p.id) {
             @let l = libro(p.libro);
             <article class="movimiento">
-              <button (click)="ver(l.id)"><img [src]="'arte/' + l.id + '.webp'" [alt]="l.titulo" /></button>
+              <button (click)="ver(l.id)">
+                <ng-container [ngTemplateOutlet]="caratula" [ngTemplateOutletContext]="{ $implicit: l }" />
+              </button>
               <div>
                 <small>{{ l.genero }}</small>
                 <h3>
@@ -475,7 +489,10 @@
       </button>
       @if (ficha(); as l) {
         <div class="detalle">
-          <img class="tapa" [src]="'arte/' + l.id + '.webp'" [alt]="l.titulo" />
+          <ng-container
+            [ngTemplateOutlet]="caratula"
+            [ngTemplateOutletContext]="{ $implicit: l, detalle: true }"
+          />
           <div>
             <small>{{ l.genero }} · {{ l.anio }} · {{ l.paginas }} págs.</small>
             <h2 id="titulo-dialogo">{{ l.titulo }}</h2>
@@ -544,7 +561,7 @@
           <div class="mini">
             @for (id of afines().slice(0, 6); track id) {
               <button (click)="ver(id)" [title]="libro(id).titulo">
-                <img [src]="'arte/' + id + '.webp'" [alt]="libro(id).titulo" />
+                <ng-container [ngTemplateOutlet]="caratula" [ngTemplateOutletContext]="{ $implicit: libro(id) }" />
               </button>
             }
           </div>
@@ -559,7 +576,7 @@
           <h3>Para ti</h3>
           <p>
             Usamos solo los títulos que has pedido prestados, incluidos los que devolviste. Cada título cuenta
-            una vez. Comparamos el promedio de sus vectores con cada libro nuevo mediante la similitud del
+            una vez. Comparamos el promedio de sus vectores con los libros candidatos mediante la similitud del
             coseno. Si los vectores de Ollama aún no están listos, usamos las palabras de las fichas (TF-IDF).
           </p>
           <h3>Lectores con gustos similares</h3>

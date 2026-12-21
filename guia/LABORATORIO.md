@@ -30,7 +30,7 @@ Para cada libro que el lector aún no pidió, divide el producto punto de su vec
 
 En `Recomendaciones.java`, el método `consultarPerfil` usa `avg(embedding)` y `1 - (embedding <=> centro.v)` con pgvector. PostgreSQL excluye lo que ya pediste, descarta similitudes no positivas y desempata por ID antes de recortar la página. Un valor más alto indica mayor parecido con el perfil. La ruta completa conserva el cálculo de referencia en `Motor.java`.
 
-Si los vectores se están preparando o el modelo está desconectado, se usan las palabras de título, género, temas y resumen. La vista `pesos_tfidf` de `schema.sql` aplica la misma fórmula de `Tfidf.java`. Pondera la frecuencia de cada palabra con `1 + ln((1 + N) / (1 + DF))`, donde N es el total de fichas y DF el número de fichas con esa palabra. Normaliza los vectores y calcula el coseno con el promedio del historial personal. La respuesta indica el método `tfidf` o `embeddings`.
+Si los vectores se están preparando o el modelo está desconectado, se usan las palabras de título, género, temas y resumen. La vista `pesos_actuales` de `schema.sql` aplica la misma fórmula de `Tfidf.java`. Pondera la frecuencia de cada palabra con `1 + ln((1 + N) / (1 + DF))`, donde N es el total de fichas y DF el número de fichas con esa palabra. Normaliza los vectores y calcula el coseno con el promedio del historial personal. La respuesta indica el método `tfidf` o `embeddings`.
 
 ## 3. Reconstruir «Lectores con gustos similares»
 
@@ -83,9 +83,9 @@ Cambia a **Rodolfo**. Cada perfil comienza con dos filas como máximo. Pulsa **M
 | 3 | Porque viste «El umbral del tiempo» | El viaje de la luz |
 | 4 | Porque viste «Python para todos» | Datos que cuentan |
 
-La aplicación ordena por inicio del préstamo descendente y desempata por ID de movimiento descendente. Para cada libro del historial compara sus temas y su descripción con el resto del catálogo. La puntuación combina 65 % de coseno semántico con mínimo cero y 35 % de coseno TF-IDF. Cuando falta el vector se usa TF-IDF. **Libros similares** en la ficha utiliza la misma fórmula. Las filas por préstamo excluyen todos los títulos prestados al lector antes de elegir hasta doce resultados positivos por fila.
+La aplicación ordena por inicio del préstamo descendente y desempata por ID de movimiento descendente. Para cada libro del historial compara sus temas y su descripción con los candidatos. La puntuación combina 65 % de coseno semántico con mínimo cero y 35 % de coseno TF-IDF. Cuando falta el vector se usa TF-IDF. **Libros similares** en la ficha utiliza la misma fórmula. Las filas por préstamo excluyen todos los títulos prestados al lector antes de elegir hasta doce resultados positivos por fila.
 
-La API paginada calcula las sugerencias de los préstamos del lote solicitado. Para contar las filas comprueba la existencia de al menos un candidato válido por título y conserva el conteo en caché. Si se repite el título, reutiliza los resultados y conserva cada movimiento con su fecha. Las filas sin candidatos se omiten. El botón aparece si existen más de dos filas con resultados. Abrir una ficha por sí solo no genera una fila.
+La API paginada consulta las sugerencias de los préstamos del lote solicitado y aprovecha las listas que ya están preparadas. Para contar las filas comprueba la existencia de al menos un candidato válido por título y conserva el conteo en caché. Si se repite el título, reutiliza los resultados y conserva cada movimiento con su fecha. Las filas sin candidatos se omiten. El botón aparece si existen más de dos filas con resultados. Abrir una ficha por sí solo no genera una fila.
 
 ## 7. Comparar el historial personal con los títulos más buscados
 
@@ -98,7 +98,7 @@ El servidor guarda las diez últimas confirmaciones de cada perfil, incluidas la
 
 Para reproducir la fila personal, usa las referencias distintas de la consulta 4 y omite las nulas. Promedia los vectores de esos títulos como en la sección 2. Ordena por coseno y excluye los títulos de referencia y los que el lector ya pidió. Conserva hasta doce afinidades positivas. Cuando Ollama no está disponible se usa TF-IDF.
 
-## 8. Consultar la API de la versión 1.4.0
+## 8. Consultar la API de la versión 1.5.0
 
 Abre la pestaña Red de tu navegador, selecciona **Sofía** y filtra por `/api/`. Desplázate hasta **Porque viste…**. Anota el valor de `cursor` y comprueba que la siguiente petición lo envía al pulsar **Mostrar más**.
 
@@ -157,7 +157,36 @@ La demo usa un catálogo pequeño y comparaciones exactas. Los préstamos se con
 
 ## 9. Comprobar cachés y comparar índices
 
-La tabla `revisiones` permite detectar cambios incluso cuando provienen de SQL. La vista materializada `pesos_tfidf` se actualiza si cambia el contenido del catálogo. Su construcción inicial y las reconstrucciones recorren el catálogo completo en PostgreSQL. Las solicitudes reutilizan esos pesos y Spring limita el número de páginas y resultados guardados en memoria. El estado de los préstamos, las referencias de búsqueda, el modelo y el catálogo forman parte de las claves según la fila. Guardar un favorito deja las puntuaciones intactas.
+La tabla `revisiones` detecta cambios incluso cuando provienen de SQL. El historial de cada lector cuenta con su propia revisión. Un préstamo de otro lector invalida los votos de la comunidad y el ranking global. Las recomendaciones personales y las filas por préstamo se reutilizan mientras se mantengan las revisiones del lector, catálogo y modelo. Guardar un favorito deja las puntuaciones intactas.
+
+### Actualización incremental del texto
+
+El índice de trigramas de `texto_catalogo` usa el texto normalizado almacenado. Cambiar solo el autor actualiza la búsqueda y la portada. Para los campos que afectan al contenido, `pendientes_tfidf` identifica las fichas por procesar. Spring calcula las diferencias en la cantidad de documentos por término y actualiza las normas de las fichas modificadas y de aquellas que comparten términos cuya frecuencia documental cambió. Una palabra muy común puede afectar a muchos títulos.
+
+Si la frecuencia documental se conserva y el catálogo pasa de N₀ a N fichas, el IDF aumenta en d = ln((1 + N) / (1 + N₀)). La tabla `normas_tfidf` guarda los tres coeficientes que resultan de expandir la suma de TF² × (IDF + d)². Así la vista `pesos_actuales` ajusta la normalización de las fichas restantes sin volver a separar sus palabras. Los cambios se publican en una transacción. La primera construcción procesa toda la biblioteca.
+
+### Índice persistente y recomendaciones
+
+Ejecuta `bash indexar.sh` y comprueba `bash indexar.sh estado`. Para 1,000 fichas o más con vectores de 1,024 dimensiones, el servidor crea HNSW en segundo plano. El índice utiliza media precisión y distancia de coseno. Spring pide hasta 144 vecinos y vuelve a calcular la distancia con los vectores originales. La búsqueda semántica devuelve hasta 12. En **Para ti** se reservan las primeras 60 posiciones para el conjunto rápido si quedan al menos 61 candidatos válidos. Al continuar, la consulta exacta excluye esos 60 para evitar repeticiones. Una consulta profunda puede tardar más. Las rutas completas de compatibilidad siguen calculando todas las afinidades y están pensadas para comparar resultados en la demo.
+
+Para **Porque viste…** se añaden hasta 64 candidatos léxicos de dos términos poco frecuentes y se ordena por la combinación de 65 % semántica y 35 % TF-IDF. La tabla `afines` conserva hasta 50 por ficha sin datos de lectores. El historial se excluye al servir cada fila. Si quedan menos de doce, se busca en el catálogo completo. Un cambio en el contenido o los vectores invalida las listas de la revisión anterior. Se reconstruyen por lotes y las consultas pueden adelantar las que necesiten. Un cambio de préstamos no obliga a recalcularlas.
+
+Para medir el índice existente usa `bash indexar.sh evaluar`. Compara los doce vecinos por coseno de diez fichas distribuidas por ID con los de la búsqueda exacta. El porcentaje mide coincidencia de vecinos semánticos. La utilidad para los lectores y el orden híbrido requieren evaluaciones separadas. La opción `bash indexar.sh exacto` permite volver a las consultas exactas. Recarga la web al cambiar de modo.
+
+Cuando el estado indique `completa`, puedes verificar las frecuencias, normas, listas, orden y exclusiones internas con una prueba de solo lectura. La comprobación puede ser costosa para un catálogo grande.
+
+~~~bash
+docker compose exec -T db psql -U lumina -d lumina -v ON_ERROR_STOP=1 < pruebas/indices.sql
+~~~
+
+Si ya tienes fichas adicionales, genera una página de portadas y comprueba que Angular recibe las mismas rutas en tarjetas y fichas y que Nginx entrega JPEG distintos.
+
+~~~bash
+bash portadas.sh 24
+python3 pruebas/portadas.py --desde 32
+~~~
+
+### Experimento pequeño con un índice temporal
 
 La consulta exacta de pgvector puede evaluar muchos candidatos aunque se devuelvan solo doce. Para estudiar una alternativa en la demo con el índice listo, ejecuta este comando en Ubuntu.
 
@@ -166,3 +195,22 @@ docker compose exec -T db psql -U lumina -d lumina -v ON_ERROR_STOP=1 < guia/eva
 ~~~
 
 El script copia hasta 10,000 vectores de Qwen3 de 1,024 dimensiones a una tabla temporal. Compara los doce vecinos exactos con los recuperados por [HNSW en pgvector](https://github.com/pgvector/pgvector#hnsw) para un máximo de 32 consultas y revierte la transacción. Comprueba que el plan use `prueba_hnsw`. El valor `recall_12` indica qué proporción de vecinos exactos recuperó. Con 32 libros se recuperaron 384 de 384. Para valorar un cambio en una biblioteca real, mide también la latencia, la memoria y la precisión con un catálogo representativo y sus filtros de préstamos.
+
+## 10. Prueba con 200,000 fichas
+
+El 21 de diciembre de 2026 se compararon la versión 1.4.0 y la 1.5.0 en Linux con Spring, Nginx, PostgreSQL 17, pgvector 0.8.0 y Ollama en CPU. La prueba combinó 200,000 fichas, 10,000 lectores simulados, 500,000 préstamos y 99,814 búsquedas. Para construir el catálogo se variaron los textos de los 32 ejemplos y se añadieron perturbaciones a sus vectores de 1,024 dimensiones. Se reutilizaron esos vectores en las dos versiones.
+
+Medianas de las peticiones HTTP en milisegundos. Se usaron los mismos perfiles con 50 préstamos y se midió la primera petición de cada perfil, salvo donde se indica repetición. En 1.5.0 HNSW estaba disponible y se estaban preparando las listas de similares. Los resultados dependen del equipo, la memoria caché, la carga y el acervo.
+
+| Petición | Muestra | 1.4.0 | 1.5.0 |
+| --- | ---: | ---: | ---: |
+| Búsqueda por palabras de «Python» | 3 | 1,189.7 | 59.8 |
+| Para ti, primera página | 5 | 3,152.6 | 42.9 |
+| Según tus búsquedas | 3 | 2,285.8 | 56.0 |
+| Porque viste, dos filas | 5 | 6,417.9 | 353.0 |
+| Porque viste, diez lectores simultáneos | 10 | 26,112.1 | 438.9 |
+| Repetición de esos diez lectores | 10 | 22.5 | 25.1 |
+
+En diez consultas de la opción `evaluar`, el índice recuperó 117 de los 120 vecinos exactos (97.5 %). Una primera muestra con otros diez IDs recuperó 116. El índice ocupó 516 MB según PostgreSQL. Estos datos sintéticos tienen familias de vectores muy parecidos. Repite la medición con un catálogo representativo antes de decidir qué modo utilizar.
+
+Con 200,000 fichas se verificaron las consultas, el avance parcial, la pausa y la reanudación. Quedaron sin medir la generación de los 200,000 vectores desde cero y el tiempo de completar todas las listas. En otra prueba, al migrar 1,100 fichas desde el esquema 1.4.0, se conservaron los 143 préstamos, 34 búsquedas y un favorito. Se reinició con 24 listas guardadas, se comprobó que seguían intactas y se completaron las 1,100 listas de 50 similares. Se generaron además 1,068 JPEG distintos y se verificó su visualización en Chromium a 1,440 y 390 píxeles de ancho.

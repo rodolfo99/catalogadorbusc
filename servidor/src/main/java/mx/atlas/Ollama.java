@@ -30,7 +30,7 @@ class Ollama {
   private volatile Estado estado;
   private final Indices indices;
   private volatile long catalogoListo = -1;
-  private long vectoresListos = -1;
+  private volatile long vectoresListos = -1;
   private String digestListo = "";
 
   Ollama(
@@ -60,6 +60,32 @@ class Ollama {
     return estado.listo() && catalogoListo == catalogo;
   }
 
+  boolean vigente(Indices.Version revision) {
+    return listo(revision.catalogo()) && vectoresListos == revision.vectores();
+  }
+
+  // Los contadores también se consultan desde psql, sin abrir rutas de administración.
+  private void publicar(Estado nuevo) {
+    estado = nuevo;
+    sql.sql(
+            """
+            UPDATE indexacion SET modelo=?, listos=?, total=?, dimension=?, ollama=?, actualizado=now()
+            WHERE (modelo,listos,total,dimension,ollama) IS DISTINCT FROM (?,?,?,?,?)
+            """)
+        .params(
+            modelo,
+            nuevo.listos(),
+            nuevo.total(),
+            nuevo.dimensiones(),
+            nuevo.fase(),
+            modelo,
+            nuevo.listos(),
+            nuevo.total(),
+            nuevo.dimensiones(),
+            nuevo.fase())
+        .update();
+  }
+
   private String digest() {
     var json = api.get().uri("/api/tags").retrieve().body(JsonNode.class);
     for (var m : Objects.requireNonNull(json).path("models"))
@@ -84,7 +110,10 @@ class Ollama {
 
   List<Integer> buscar(String frase) {
     if (!estado.listo()) throw new IllegalStateException("El modelo se está preparando");
-    return biblioteca.buscarVector(vectores(List.of(frase)).get(0).toString(), modelo);
+    var actual = estado;
+    if (!vigente(indices.version())) throw new IllegalStateException("Catálogo pendiente");
+    return biblioteca.buscarVector(
+        vectores(List.of(frase)).get(0).toString(), modelo, indices.acelerado(actual));
   }
 
   // No bloquea el arranque. El modelo y las firmas sobreviven a los reinicios.
@@ -93,8 +122,12 @@ class Ollama {
     try {
       var revision = indices.version();
       String version = digest();
+      if (version.isBlank() && indices.pausada()) {
+        publicar(new Estado(modelo, "en pausa", estado.listos(), total(), estado.dimensiones()));
+        return;
+      }
       if (version.isBlank() && descargar) {
-        estado = new Estado(modelo, "descargando", 0, total(), 0);
+        publicar(new Estado(modelo, "descargando", 0, total(), 0));
         log.info("Descargando el modelo {} en el volumen de Ollama", modelo);
         var larga = new SimpleClientHttpRequestFactory();
         larga.setConnectTimeout(Duration.ofSeconds(5));
@@ -118,8 +151,9 @@ class Ollama {
         indexar(revision.catalogo(), version);
       }
     } catch (RuntimeException e) {
-      estado =
-          new Estado(modelo, "sin conexión", estado.listos(), estado.total(), estado.dimensiones());
+      publicar(
+          new Estado(
+              modelo, "sin conexión", estado.listos(), estado.total(), estado.dimensiones()));
       log.warn("Ollama no disponible. Reintento en 30 segundos. {}", e.getMessage());
     }
   }
@@ -155,7 +189,11 @@ class Ollama {
             .orElse(0);
     long ultimo = (long) Integer.MIN_VALUE - 1;
     while (n < total) {
-      estado = new Estado(modelo, "indexando", n, total, dimension);
+      if (indices.pausada()) {
+        publicar(new Estado(modelo, "en pausa", n, total, dimension));
+        return;
+      }
+      publicar(new Estado(modelo, "indexando", n, total, dimension));
       var lote =
           sql.sql(
                   "SELECT id,"
@@ -174,29 +212,30 @@ class Ollama {
       for (int j = 0; j < lote.size(); j++) {
         var l = lote.get(j);
         dimension = embeddings.get(j).size();
-        sql.sql(
-                "UPDATE libros SET embedding=CAST(? AS vector),modelo=?,firma=? WHERE id=? AND ("
-                    + contenido
-                    + ")=?")
-            .params(
-                embeddings.get(j).toString(),
-                modelo,
-                version + "|" + l.contenido(),
-                l.id(),
-                l.contenido())
-            .update();
-        n++;
+        n +=
+            sql.sql(
+                    "UPDATE libros SET embedding=CAST(? AS vector),modelo=?,firma=? WHERE id=? AND"
+                        + " ("
+                        + contenido
+                        + ")=?")
+                .params(
+                    embeddings.get(j).toString(),
+                    modelo,
+                    version + "|" + l.contenido(),
+                    l.id(),
+                    l.contenido())
+                .update();
       }
     }
     var fin = indices.version();
-    if (fin.catalogo() != revision) {
-      estado = new Estado(modelo, "indexando", 0, total(), dimension);
+    if (fin.catalogo() != revision || n != total) {
+      publicar(new Estado(modelo, "indexando", n, total(), dimension));
       return;
     }
     catalogoListo = revision;
     vectoresListos = fin.vectores();
     digestListo = version;
-    estado = new Estado(modelo, "listo", total, total, dimension);
+    publicar(new Estado(modelo, "listo", total, total, dimension));
     if (faltan > 0) log.info("Índice completo: {} libros, {} dimensiones", n, dimension);
   }
 }

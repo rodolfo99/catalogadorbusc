@@ -11,9 +11,9 @@ class IndicesTest {
   void cacheSeparaPerfilesYVersionesYRespetaCapacidad() {
     var cache = new Indices.Cache<Recomendaciones.Origen, Integer>(2);
     var consultas = new AtomicInteger();
-    var rodolfo = new Recomendaciones.Origen(new Recomendaciones.Contexto(1, 1, 1, 1), 4);
-    var sofia = new Recomendaciones.Origen(new Recomendaciones.Contexto(2, 1, 1, 1), 4);
-    var prestamo = new Recomendaciones.Origen(new Recomendaciones.Contexto(1, 1, 1, 2), 4);
+    var rodolfo = new Recomendaciones.Origen(new Recomendaciones.Contexto(1, 1, 1, 1, false), 4);
+    var sofia = new Recomendaciones.Origen(new Recomendaciones.Contexto(2, 1, 1, 1, false), 4);
+    var prestamo = new Recomendaciones.Origen(new Recomendaciones.Contexto(1, 1, 1, 2, false), 4);
     assertEquals(1, cache.obtener(rodolfo, consultas::incrementAndGet));
     assertEquals(2, cache.obtener(sofia, consultas::incrementAndGet));
     assertEquals(1, cache.obtener(rodolfo, consultas::incrementAndGet));

@@ -2,6 +2,7 @@ package mx.atlas;
 
 import static org.springframework.http.HttpStatus.*;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.*;
 import java.util.function.Function;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -17,7 +18,15 @@ class Catalogo {
     this.sql = sql;
   }
 
-  record Tarjeta(int id, String titulo, String autor, String genero) {}
+  @JsonInclude(JsonInclude.Include.NON_NULL)
+  record Tarjeta(int id, String titulo, String autor, String genero, String portada) {}
+
+  private static final String TARJETA =
+      "SELECT id,titulo,autor,genero,p.archivo AS portada FROM libros LEFT JOIN portadas p ON"
+          + " p.libro=id ";
+  static final String FICHA =
+      "SELECT id,titulo,autor,genero,anio,paginas,temas,resumen,p.archivo AS portada FROM libros"
+          + " LEFT JOIN portadas p ON p.libro=id ";
 
   record Pagina<T>(List<T> items, boolean hayMas) {
     static <T> Pagina<T> de(List<T> datos, int cantidad) {
@@ -35,7 +44,7 @@ class Catalogo {
 
   List<Tarjeta> tarjetas(Collection<Integer> ids) {
     if (ids.isEmpty()) return List.of();
-    return sql.sql("SELECT id,titulo,autor,genero FROM libros WHERE id IN (:ids)")
+    return sql.sql(TARJETA + "WHERE id IN (:ids)")
         .param("ids", new LinkedHashSet<>(ids))
         .query(Tarjeta.class)
         .list();
@@ -54,8 +63,7 @@ class Catalogo {
   }
 
   Libro ficha(int id) {
-    return sql.sql(
-            "SELECT id,titulo,autor,genero,anio,paginas,temas,resumen FROM libros WHERE id=?")
+    return sql.sql(FICHA + "WHERE id=?")
         .param(id)
         .query(Libro.class)
         .optional()
@@ -63,11 +71,7 @@ class Catalogo {
   }
 
   List<Libro> destacados() {
-    return sql.sql(
-            "SELECT id,titulo,autor,genero,anio,paginas,temas,resumen FROM libros WHERE id IN"
-                + " (1,2,3) ORDER BY id")
-        .query(Libro.class)
-        .list();
+    return sql.sql(FICHA + "WHERE id IN" + " (1,2,3) ORDER BY id").query(Libro.class).list();
   }
 
   List<String> generos() {
@@ -77,7 +81,7 @@ class Catalogo {
   Pagina<Tarjeta> explorar(String genero, int desde) {
     var q =
         sql.sql(
-                "SELECT id,titulo,autor,genero FROM libros "
+                TARJETA
                     + (genero == null ? "" : "WHERE genero=:genero ")
                     + "ORDER BY id LIMIT :n OFFSET :desde")
             .param("n", PAGINA + 1)
@@ -92,15 +96,11 @@ class Catalogo {
       String texto, String genero, Integer id, int desde, int n) {
     String clave = Tfidf.limpio(texto);
     var terminos = new LinkedHashSet<>(List.of(clave.split(" ")));
-    StringBuilder sentencia = new StringBuilder("SELECT id FROM libros WHERE true");
+    StringBuilder sentencia = new StringBuilder("SELECT id FROM texto_catalogo WHERE true");
     var params = new HashMap<String, Object>();
     for (String termino : terminos) {
       String nombre = "t" + params.size();
-      sentencia
-          .append(
-              " AND lumina_limpio(titulo || ' ' || genero || ' ' || temas || ' ' || resumen || ' '"
-                  + " || autor) LIKE :")
-          .append(nombre);
+      sentencia.append(" AND contenido LIKE :").append(nombre);
       params.put(nombre, "%" + termino + "%");
     }
     if (genero != null) {
@@ -111,8 +111,7 @@ class Catalogo {
       sentencia.append(" AND id=:id");
       params.put("id", id);
     }
-    sentencia.append(
-        " ORDER BY (lumina_limpio(titulo) LIKE :frase) DESC,id LIMIT :n OFFSET :desde");
+    sentencia.append(" ORDER BY (titulo LIKE :frase) DESC,id LIMIT :n OFFSET :desde");
     return sql.sql(sentencia.toString())
         .params(params)
         .param("frase", "%" + clave + "%")
@@ -136,7 +135,7 @@ class Catalogo {
     if (resultados.size() == 1) return resultados.getFirst();
     var q =
         sql.sql(
-                "SELECT id FROM libros WHERE lumina_limpio(titulo)=:titulo "
+                "SELECT id FROM texto_catalogo WHERE titulo=:titulo "
                     + (semantica ? "AND id IN (:ids) " : "")
                     + "LIMIT 2")
             .param("titulo", Tfidf.limpio(texto));
