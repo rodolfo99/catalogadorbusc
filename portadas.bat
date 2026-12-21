@@ -31,7 +31,7 @@ popd
 exit /b 1
 
 :ejecutar
-%comando% -f compose.yaml exec -T servidor java -Djava.awt.headless=true -Xmx256m -jar /app.jar portadas %accion%
+%comando% -f compose.yaml exec -T servidor java -Djava.awt.headless=true -Xmx256m -jar /app/app.jar portadas %accion%
 set "resultado=%errorlevel%"
 popd
 exit /b %resultado%

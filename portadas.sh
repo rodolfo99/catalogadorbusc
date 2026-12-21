@@ -19,4 +19,4 @@ elif docker-compose version >/dev/null 2>&1; then
 else
   echo 'Se requiere Docker con Compose v2.' >&2; exit 1
 fi
-"${comando[@]}" -f compose.yaml exec -T servidor java -Djava.awt.headless=true -Xmx256m -jar /app.jar portadas "$@"
+"${comando[@]}" -f compose.yaml exec -T servidor java -Djava.awt.headless=true -Xmx256m -jar /app/app.jar portadas "$@"
