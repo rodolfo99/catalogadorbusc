@@ -16,7 +16,7 @@ class MotorTest {
           libro(5, "Historia"));
 
   private static Libro libro(int id, String titulo) {
-    return new Libro(id, titulo, "", "", 2024, 120, "", "");
+    return new Libro(id, titulo, "", "", 2024, 120, "", "", null);
   }
 
   @Test

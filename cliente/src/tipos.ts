@@ -3,6 +3,7 @@ export interface Tarjeta {
   titulo: string;
   autor: string;
   genero: string;
+  portada?: string;
 }
 export interface Libro extends Tarjeta {
   anio: number;

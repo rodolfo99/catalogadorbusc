@@ -37,7 +37,10 @@ def iguales(actual, referencia):
 
 
 def compactas(tarjetas):
-    assert all(set(t) == {'id', 'titulo', 'genero', 'autor'} for t in tarjetas)
+    for t in tarjetas:
+        assert set(t) - {'portada'} == {'id', 'titulo', 'genero', 'autor'}
+        if 'portada' in t:
+            assert t['portada'].startswith(f"portadas/{t['id'] % 256:02x}/{t['id']}.jpg?v=")
 
 
 def estante(ruta, esperados, limite):

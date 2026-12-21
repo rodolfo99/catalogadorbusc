@@ -1,6 +1,8 @@
-# Lúmina 1.4.0 · Recomendador de libros
+# Lúmina 1.5.0 · Recomendador de libros
 
 Aplicación didáctica en español con 32 libros ficticios, 22 lectores simulados, 143 préstamos y 34 búsquedas de ejemplo. Cuatro perfiles están disponibles en la interfaz. Incluye portadas e ilustraciones originales, fuentes locales y una práctica con los vectores reales del catálogo.
+
+[Iniciar Lúmina](#iniciar-y-detener-lúmina) · [Indexar las fichas](#indexar-las-fichas) · [Generar portadas](#generar-portadas-en-tu-equipo) · [Prueba con 200,000 fichas](guia/LABORATORIO.md#10-prueba-con-200000-fichas)
 
 ## Carga bajo demanda
 
@@ -13,7 +15,7 @@ Al entrar, Angular solicita los tres destacados, el selector de lector, los cont
 | **Explorar**, búsqueda por palabras y **Mis préstamos** | Páginas de 24 elementos. El filtro de género se aplica en PostgreSQL antes de paginar |
 | **Mi lista** | Hasta 24 tarjetas por página. Guardar o quitar un favorito actualiza la marca local tras confirmar la escritura |
 | **Búsquedas recientes** | Hasta diez entradas del lector al abrir el historial. Las filas de inicio solo usan las referencias necesarias |
-| **Por significado** | Hasta 12 resultados de la búsqueda exacta con pgvector |
+| **Por significado** | Hasta 12 resultados con pgvector. La indexación opcional acelera la selección de candidatos |
 
 PostgreSQL mantiene los pesos TF-IDF y un índice de texto para coincidencias parciales sin tildes. Spring conserva páginas pequeñas de recomendaciones en memoria y comprueba las revisiones de los datos antes de reutilizarlas. Si se modifica una ficha, Ollama procesa solo el contenido pendiente. La GPU sigue siendo opcional.
 
@@ -74,15 +76,63 @@ Los scripts de parada usan [`docker compose stop`](https://docs.docker.com/refer
 
 **El modo `amd` exige la GPU AMD.** Antes de iniciar la web se genera un vector de prueba y se verifica el uso de la GPU. Si la comprobación falla, el comando devuelve un error. El modo de CPU se elige con `cpu` o ejecutando el script sin argumentos. La GPU acelera la generación de vectores. Spring y PostgreSQL calculan las demás puntuaciones.
 
-### Actualizar desde Lúmina 1.3.1 o una versión anterior
+### Actualizar desde Lúmina 1.4.0 o una versión anterior
 
-1. Descomprime la versión 1.4.0 en otra carpeta. Si personalizaste `.env`, copia tu archivo a la nueva carpeta.
+1. Descomprime la versión 1.5.0 en otra carpeta. Si personalizaste `.env`, copia tu archivo a la nueva carpeta.
 2. En la nueva carpeta ejecuta el arranque habitual, por ejemplo `bash iniciar.sh amd` o `bash iniciar.sh cpu`. El script reconstruye el cliente y el servidor juntos. Vuelve a cargar la página al terminar.
-3. Comprueba **Mis préstamos**. Con el mismo servidor Docker y proyecto Compose `lumina`, se reutilizan los volúmenes de la biblioteca y del modelo. Al arrancar, Spring añade la extensión `pg_trgm`, los índices y la vista materializada `pesos_tfidf`. El primer cálculo de los pesos depende del tamaño del catálogo. Se conservan los vectores de las fichas sin cambios.
+3. Comprueba **Mis préstamos**. Con el mismo servidor Docker y proyecto Compose `lumina`, se reutilizan los volúmenes de la biblioteca y del modelo. Al arrancar, Spring actualiza las tablas de búsqueda, sustituye la vista materializada de la versión anterior y conserva los vectores de las fichas sin cambios. La primera preparación del texto puede tardar en catálogos grandes.
+4. Ejecuta `bash indexar.sh` o `.\indexar.bat` para activar el índice vectorial y el precálculo.
 
-Las versiones comparten el mismo proyecto por defecto. Conserva los volúmenes para mantener tu historial. El cliente 1.4.0 utiliza rutas específicas. La ruta completa de la versión anterior sigue disponible para integraciones y para comparar los resultados en la demo. Consulta la [guía de integración](guia/LABORATORIO.md) si tienes otro cliente.
+Las versiones comparten el mismo proyecto por defecto. Conserva los volúmenes para mantener tu historial. El cliente 1.5.0 utiliza rutas específicas. La ruta completa de la versión anterior sigue disponible para integraciones y para comparar los resultados en la demo. Consulta la [guía de integración](guia/LABORATORIO.md) si tienes otro cliente.
 
-### Abrir Lúmina desde otro equipo o celular
+## Indexar las fichas
+
+En Ubuntu, desde la carpeta del proyecto y con Lúmina en ejecución, usa el siguiente comando.
+
+~~~bash
+bash indexar.sh
+~~~
+
+El proceso sigue en segundo plano al cerrar la terminal. El comando sirve también para reanudar. Se aplica a los libros que ya están en PostgreSQL. La descarga incluye 32 fichas de demostración. La indexación no importa archivos ni se conecta a SIABUC.
+
+| Acción | Ubuntu | Windows |
+| --- | --- | --- |
+| Activar o reanudar | `bash indexar.sh` | `.\indexar.bat` |
+| Consultar el avance | `bash indexar.sh estado` | `.\indexar.bat estado` |
+| Pausar tareas en segundo plano | `bash indexar.sh pausar` | `.\indexar.bat pausar` |
+| Comparar 10 consultas con el cálculo exacto | `bash indexar.sh evaluar` | `.\indexar.bat evaluar` |
+| Volver a la búsqueda exacta | `bash indexar.sh exacto` | `.\indexar.bat exacto` |
+
+### Cómo leer el avance
+
+`vectores_preparados` muestra el último recuento de Ollama. `pendientes_tfidf` cuenta las fichas cuyo texto está pendiente. Cuando `hnsw_valido` vale `t`, el índice vectorial está disponible. `fichas_con_similares` indica cuántas fichas tienen ya su lista para la revisión vigente. Con `indexacion` en `completa`, este último valor debe coincidir con `fichas`.
+
+1. Spring inicia la preparación del texto y Ollama genera automáticamente los vectores pendientes. Se conserva cada vector válido para el contenido y la versión del modelo.
+2. Con la indexación activada, desde 1,000 fichas y con vectores de 1,024 dimensiones, Spring construye el índice HNSW en PostgreSQL. La búsqueda aproxima los vecinos y recalcula sus puntuaciones con los vectores originales. Puede cambiar el orden de las sugerencias. La opción `evaluar` requiere que el índice esté disponible. Ejecútala fuera de las horas de mayor uso.
+3. El servidor guarda hasta 50 similares por libro. Al mostrar una fila, descarta los títulos ya prestados al lector y devuelve hasta 12 sugerencias. Mientras avanza el proceso puede preparar la lista solicitada bajo demanda. Con menos de 1,000 fichas genera las listas mediante el cálculo exacto y es normal ver `hnsw_valido = f`. En catálogos grandes con otras dimensiones conserva la búsqueda exacta sin precalcular las listas.
+
+La pausa permite terminar el lote, la descarga o la construcción HNSW en curso. La búsqueda y la actualización del texto siguen disponibles. Tras reiniciar se reutilizan los vectores y las listas completadas de la misma revisión. Una construcción HNSW interrumpida se vuelve a iniciar. La opción `exacto` conserva los datos y desactiva la aceleración y el precálculo en segundo plano. Para reactivarlos ejecuta `bash indexar.sh`. Si el avance se detiene, revisa `docker compose logs --tail=100 servidor` y el estado de Ollama.
+
+## Generar portadas en tu equipo
+
+Una vez iniciada Lúmina, ejecuta `bash portadas.sh 100` para crear hasta cien portadas pendientes o `bash portadas.sh` para recorrer todas las fichas adicionales. El generador usa CPU en el contenedor de Spring y escribe archivos JPEG de 400 × 600 píxeles. La terminal muestra el avance cada cien portadas. Puedes consultar el estado o solicitar una pausa desde otra terminal.
+
+| Acción | Ubuntu | Windows |
+| --- | --- | --- |
+| Probar con una ficha de la demo | `bash portadas.sh ficha 1` | `.\portadas.bat ficha 1` |
+| Crear hasta 100 pendientes | `bash portadas.sh 100` | `.\portadas.bat 100` |
+| Generar todas las pendientes o reanudar | `bash portadas.sh` | `.\portadas.bat` |
+| Consultar el recuento | `bash portadas.sh estado` | `.\portadas.bat estado` |
+| Pausar al terminar el lote | `bash portadas.sh pausar` | `.\portadas.bat pausar` |
+
+Los lotes respetan las 32 portadas de la demo. Si aún solo tienes esas fichas, verás cero pendientes. Con `ficha 1` se muestra una alternativa generada para ese ID sin borrar el archivo original. Recarga la página para ver los cambios. Las fichas nuevas muestran su título sobre un fondo de color mientras esperan una imagen.
+
+El diseño se calcula a partir del ID, título, autor y género. Java 2D combina tipografía, paletas, formas y paisajes generativos con nueve ilustraciones base. Varios libros pueden compartir ilustración. Cada ficha tiene su propio archivo y composición reproducible. El proceso funciona sin conexión a un servicio de imágenes y es independiente del modelo de Ollama. Si cambia el autor, el título o el género, vuelve a ejecutar el comando para actualizar las portadas pendientes.
+
+Los archivos quedan en el volumen `portadas`, distribuido en 256 carpetas. PostgreSQL guarda la referencia y Nginx sirve el archivo. Para sacar una copia a tu equipo usa `docker compose cp servidor:/var/lib/lumina/portadas ./portadas-locales`. La prueba de 1,068 fichas adicionales produjo 44,151,762 bytes en archivos distintos. A ese promedio, 200,000 imágenes ocuparían unos 8.3 GB, más el espacio del sistema de archivos. Reserva espacio adicional para PostgreSQL, los índices y Ollama.
+
+
+## Abrir Lúmina desde otro equipo o celular
 
 El servicio `cliente` publica la web y las rutas `/api` en todas las interfaces IPv4 del equipo (`IP_WEB=0.0.0.0`, puerto `8088`). Desde el mismo equipo abre [Lúmina](http://127.0.0.1:8088). Desde otro dispositivo de la misma red, usa la IP de la computadora que ejecuta Docker. Por ejemplo, si su IPv4 es `192.168.1.25`, abre `http://192.168.1.25:8088`. Si cambia esa dirección, basta con actualizar la URL en el navegador.
 
@@ -257,7 +307,12 @@ También puedes [reproducir las recomendaciones con Python y SQL](guia/LABORATOR
 | servidor/src/main/java/mx/atlas/Secciones.java | Rutas que Angular solicita bajo demanda |
 | servidor/src/main/java/mx/atlas/Catalogo.java | Proyecciones de tarjetas, fichas, filtros y búsqueda por palabras |
 | servidor/src/main/java/mx/atlas/Recomendaciones.java | Selección en SQL, paginación de filas y motivos de la ficha |
-| servidor/src/main/java/mx/atlas/Indices.java | Actualización de pesos TF-IDF y cachés acotadas |
+| servidor/src/main/java/mx/atlas/Indices.java | Actualización incremental de TF-IDF y cachés acotadas |
+| servidor/src/main/java/mx/atlas/Indexador.java | Creación de HNSW y avance del trabajo por lotes |
+| servidor/src/main/java/mx/atlas/Afines.java | Selección, puntuación y reutilización de similares por libro |
+| indexar.sh, indexar.bat e indexar.sql | Control de la indexación a través del contenedor de PostgreSQL |
+| portadas.sh, portadas.bat | Ejecución local del generador en el contenedor de Spring |
+| servidor/src/main/java/mx/atlas/Portadas.java e Ilustrador.java | Selección por lotes, diseño y publicación del JPEG |
 | servidor/src/main/java/mx/atlas/Biblioteca.java | Préstamos por lector, promedio con pgvector, votos y conteo global |
 | servidor/src/main/java/mx/atlas/Busquedas.java | Historial de diez consultas por lector, recomendaciones por contenido y conteos por título |
 | servidor/src/main/java/mx/atlas/Tfidf.java | Vocabulario, IDF suavizado y normalización |
@@ -277,6 +332,8 @@ En la versión 1.3.1 se probó **Mostrar más** en Chromium con vistas de escrit
 
 En la versión 1.4.0 se compararon los cuatro perfiles con el cálculo completo, tanto con Qwen3 Embedding en CPU como con TF-IDF. Se probaron los carruseles a 1440 y 390 píxeles de ancho y la actualización desde una base 1.3.1 con movimientos, búsquedas y favoritos. En la prueba de Sofía a 850 píxeles de alto, las tres respuestas JSON iniciales sumaron 4,536 bytes frente a 16,846 de la ruta completa, antes de desplazarse. La cifra excluye las cabeceras, imágenes y demás recursos. No mide el tiempo de carga.
 
-En una base temporal de 10,000 libros sintéticos y 200 préstamos del mismo lector se probaron la paginación, las consultas simultáneas de un perfil y la elección de resultados de una página posterior con TF-IDF. La prueba de [HNSW](guia/evaluar-hnsw.sql) se limita a una tabla temporal. La aplicación conserva la búsqueda vectorial exacta. Las pruebas de esta versión ejecutaron los servicios directamente en Linux, sin validar Docker Engine, Windows ni una GPU física.
+En una base temporal de 10,000 libros sintéticos y 200 préstamos del mismo lector se probaron la paginación, las consultas simultáneas de un perfil y la elección de resultados de una página posterior con TF-IDF. La prueba de [HNSW](guia/evaluar-hnsw.sql) se limita a una tabla temporal. En 1.4.0 la aplicación conservaba la búsqueda vectorial exacta. Las pruebas de esa versión ejecutaron los servicios directamente en Linux, sin validar Docker Engine, Windows ni una GPU física.
+
+En la versión 1.5.0 se probó la [indexación con datos sintéticos](guia/LABORATORIO.md#10-prueba-con-200000-fichas), la reanudación de vectores y listas de similares y la generación local de portadas. Los procesos se ejecutaron directamente en Linux. Se validaron las configuraciones de Compose para CPU, ROCm, Vulkan, NVIDIA y AMD en Windows. Queda por probar la ejecución en Docker Engine, Windows y una GPU física.
 
 Las portadas y escenas se crearon para este ejemplo. Las licencias de Manrope y DM Serif Display están en guia. Los pesos del modelo se descargan desde Ollama al iniciar. Consulta la documentación de [Ollama en Docker](https://docs.ollama.com/docker), [embeddings](https://docs.ollama.com/capabilities/embeddings), [Qwen3 Embedding](https://ollama.com/library/qwen3-embedding:0.6b) y [pgvector](https://github.com/pgvector/pgvector).

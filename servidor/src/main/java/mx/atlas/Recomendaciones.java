@@ -16,9 +16,16 @@ class Recomendaciones {
   private final Ollama ollama;
   private final Busquedas busquedas;
   private final Biblioteca biblioteca;
+  private final Afines afines;
 
   Recomendaciones(
-      JdbcClient sql, Indices indices, Ollama ollama, Busquedas busquedas, Biblioteca biblioteca) {
+      JdbcClient sql,
+      Indices indices,
+      Ollama ollama,
+      Busquedas busquedas,
+      Biblioteca biblioteca,
+      Afines afines) {
+    this.afines = afines;
     this.sql = sql;
     this.indices = indices;
     this.ollama = ollama;
@@ -27,7 +34,7 @@ class Recomendaciones {
   }
 
   // Cada clave contiene solo las revisiones que afectan a su cálculo.
-  record Contexto(int lector, long catalogo, long vectores, long prestamos) {
+  record Contexto(int lector, long catalogo, long vectores, long prestamos, boolean acelerado) {
     boolean semantica() {
       return vectores >= 0;
     }
@@ -43,6 +50,7 @@ class Recomendaciones {
 
   record Seleccion(Pagina<Motor.Sugerencia> pagina, String metodo) {}
 
+  private final Indices.Cache<Consulta, List<Motor.Sugerencia>> primeras = new Indices.Cache<>(128);
   private final Indices.Cache<Consulta, Seleccion> perfiles = new Indices.Cache<>(128);
   private final Indices.Cache<Vecinos, Pagina<Motor.Comunitaria>> comunidades =
       new Indices.Cache<>(128);
@@ -53,11 +61,13 @@ class Recomendaciones {
 
   Contexto contexto(int lector) {
     var v = indices.preparar();
+    boolean listo = ollama.vigente(v);
     return new Contexto(
         lector,
         v.catalogo(),
-        ollama.listo(v.catalogo()) ? v.vectores() : -1,
-        lector == 0 ? 0 : v.prestamos());
+        listo ? v.vectores() : -1,
+        lector == 0 ? 0 : indices.historial(lector),
+        listo && indices.acelerado(ollama.estado()));
   }
 
   List<Motor.Popular> populares() {
@@ -100,18 +110,40 @@ class Recomendaciones {
         referencias == null
             ? "SELECT DISTINCT libro FROM prestamos WHERE lector=:lector"
             : "SELECT id AS libro FROM libros WHERE id IN (:referencias)";
+    List<Integer> excluir = List.of();
+    // Las primeras cinco páginas comparten un conjunto fijo. A partir de ahí
+    // se recorre el resto en orden exacto, sin volver a mostrar esas fichas.
+    if (c.acelerado() && solo == null && cantidad == TAMANO) {
+      var inicio =
+          primeras.obtener(
+              new Consulta(c, referencias, 0), () -> candidatas(c, referencias, fuente));
+      if (inicio.size() > VENTANA) {
+        if (desde < VENTANA && desde + TAMANO <= VENTANA) {
+          return new Seleccion(
+              new Pagina<>(List.copyOf(inicio.subList(desde, desde + TAMANO)), true), "embeddings");
+        }
+        excluir = inicio.subList(0, VENTANA).stream().map(Motor.Sugerencia::libro).toList();
+        if (desde < VENTANA) {
+          var resto = consultarPerfil(c, referencias, VENTANA, null, TAMANO).pagina();
+          var pagina = new ArrayList<>(inicio.subList(desde, VENTANA));
+          pagina.addAll(resto.items());
+          return new Seleccion(Pagina.de(pagina, TAMANO), "embeddings");
+        }
+        desde -= VENTANA;
+      }
+    }
     String calcular =
         c.semantica()
             ? """
-            centro AS (SELECT avg(embedding) AS v FROM libros JOIN origen ON id=libro WHERE modelo=:modelo)
+            centro AS (SELECT avg(embedding ORDER BY id) AS v FROM libros JOIN origen ON id=libro WHERE modelo=:modelo)
             SELECT id AS libro, least(1.0,1-(embedding <=> centro.v)) AS puntaje
             FROM libros CROSS JOIN centro WHERE modelo=:modelo AND centro.v IS NOT NULL AND embedding IS NOT NULL
             """
             : """
-            suma AS (SELECT termino,sum(peso) AS valor FROM pesos_tfidf JOIN origen USING(libro) GROUP BY termino),
+            suma AS (SELECT termino,sum(peso) AS valor FROM pesos_actuales JOIN origen USING(libro) GROUP BY termino),
             centro AS (SELECT termino,valor/sqrt(sum(valor*valor) OVER ()) AS peso FROM suma)
             SELECT p.libro,least(1.0,sum(p.peso*c.peso)) AS puntaje
-            FROM centro c JOIN pesos_tfidf p USING(termino) GROUP BY p.libro
+            FROM centro c JOIN pesos_actuales p USING(termino) GROUP BY p.libro
             """;
     String sentencia =
         "WITH origen AS ("
@@ -126,18 +158,49 @@ class Recomendaciones {
               AND NOT EXISTS (SELECT FROM prestamos WHERE lector=:lector AND libro=a.libro)
             """
             + (solo == null ? "" : " AND a.libro=:solo ")
+            + (excluir.isEmpty() ? "" : " AND a.libro NOT IN (:excluir) ")
             + "ORDER BY puntaje DESC, a.libro LIMIT :n OFFSET :desde";
     var q =
         sql.sql(sentencia)
             .param("lector", c.lector())
             .param("desde", desde)
             .param("n", (long) cantidad + 1);
+    if (!excluir.isEmpty()) q = q.param("excluir", excluir);
     if (c.semantica()) q = q.param("modelo", ollama.modelo);
     if (referencias != null) q = q.param("referencias", referencias);
     if (solo != null) q = q.param("solo", solo);
     return new Seleccion(
         Pagina.de(q.query(Motor.Sugerencia.class).list(), cantidad),
         c.semantica() ? "embeddings" : "tfidf");
+  }
+
+  private static final int VENTANA = 5 * TAMANO;
+
+  private List<Motor.Sugerencia> candidatas(Contexto c, List<Integer> referencias, String fuente) {
+    var q =
+        sql.sql(
+                "WITH origen AS ("
+                    + fuente
+                    + """
+                    ), centro AS MATERIALIZED (
+                      SELECT avg(embedding ORDER BY id) AS v FROM libros JOIN origen ON id=libro WHERE modelo=:modelo
+                    ), cercanos AS MATERIALIZED (
+                      SELECT id,embedding FROM libros WHERE vector_dims(embedding)=1024 AND modelo=:modelo
+                      ORDER BY embedding::halfvec(1024) <=> (SELECT v::halfvec(1024) FROM centro) LIMIT 144
+                    ), afinidad AS (
+                      SELECT id AS libro,least(1.0,1-(embedding <=> v)) AS puntaje
+                      FROM cercanos CROSS JOIN centro WHERE v IS NOT NULL
+                    )
+                    SELECT a.libro,a.puntaje FROM afinidad a WHERE puntaje>0
+                      AND NOT EXISTS (SELECT FROM origen WHERE libro=a.libro)
+                      AND NOT EXISTS (SELECT FROM prestamos WHERE lector=:lector AND libro=a.libro)
+                    ORDER BY puntaje DESC,a.libro LIMIT :ventana
+                    """)
+            .param("lector", c.lector())
+            .param("modelo", ollama.modelo)
+            .param("ventana", VENTANA + 1);
+    if (referencias != null) q = q.param("referencias", referencias);
+    return q.query(Motor.Sugerencia.class).list();
   }
 
   Pagina<Motor.Comunitaria> comunidad(int lector, int desde, Integer solo) {
@@ -174,6 +237,15 @@ class Recomendaciones {
     return porLibro.obtener(
         new Origen(c, origen),
         () -> {
+          if (c.semantica() && (c.acelerado() || ollama.estado().total() < Indices.MINIMO_HNSW)) {
+            var datos = afines.leer(c, origen);
+            if (datos.isEmpty() && c.acelerado()) {
+              afines.calcular(origen, c.catalogo(), c.vectores(), true);
+              datos = afines.leer(c, origen);
+            }
+            if (datos.size() == TAMANO) return datos;
+            // Si el lector ya conoce casi todos los 50, buscar en todo el catálogo.
+          }
           String candidatos =
               c.semantica()
                   ? """
@@ -198,7 +270,7 @@ class Recomendaciones {
                       """
                       WITH texto AS (
                         SELECT b.libro,sum(a.peso*b.peso) AS palabras
-                        FROM pesos_tfidf a JOIN pesos_tfidf b USING(termino)
+                        FROM pesos_actuales a JOIN pesos_actuales b USING(termino)
                         WHERE a.libro=:id AND b.libro<>:id GROUP BY b.libro
                       ), afinidad AS MATERIALIZED (
                       """
@@ -228,8 +300,8 @@ class Recomendaciones {
     // LATERAL empieza por las palabras del origen. Así se evita que una palabra
     // muy frecuente produzca el cruce de todo el vocabulario con el catálogo.
     return """
-    coalesce((SELECT true FROM pesos_tfidf a JOIN LATERAL (
-      SELECT FROM pesos_tfidf b WHERE b.termino=a.termino AND NOT EXISTS (
+    coalesce((SELECT true FROM terminos_tfidf a JOIN LATERAL (
+      SELECT FROM terminos_tfidf b WHERE b.termino=a.termino AND NOT EXISTS (
         SELECT FROM prestamos WHERE lector=:lector AND libro=b.libro
       ) LIMIT 1
     ) candidato ON true WHERE a.libro=m.libro LIMIT 1),

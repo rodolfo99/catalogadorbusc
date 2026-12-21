@@ -524,6 +524,31 @@ small {
   width: 100%;
   object-fit: cover;
 }
+/* Las fichas importadas se muestran sin pedir imágenes ausentes al servidor. */
+.tipografica {
+  display: grid;
+  container-type: inline-size;
+  width: 100%;
+  aspect-ratio: 2/3;
+  place-items: center;
+  border-radius: 6px;
+  color: #fff8eb;
+  background:
+    linear-gradient(90deg, #0004, transparent 5%, #ffffff21 6%, transparent 7%),
+    linear-gradient(150deg, hsl(var(--tono) 38% 31%), hsl(var(--tono) 45% 13%));
+}
+.tipografica > span {
+  display: -webkit-box;
+  width: 78%;
+  padding-block: 5cqi;
+  border-block: 1px solid #ffffff70;
+  font: 400 10.5cqi/1.12 'DM Serif Display', serif;
+  overflow-wrap: anywhere;
+  text-align: center;
+  overflow: hidden;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+}
 .cubierta:after {
   content: '';
   position: absolute;
@@ -716,7 +741,8 @@ footer ico {
   padding: 22px 0;
   border-bottom: 1px solid var(--borde);
 }
-.movimiento img {
+.movimiento img,
+.movimiento .tipografica {
   width: 104px;
   border-radius: 8px;
 }
