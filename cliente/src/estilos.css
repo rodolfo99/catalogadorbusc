@@ -1308,12 +1308,20 @@ meter::-webkit-meter-bar {
   height: 1px;
   background: var(--borde);
 }
+.por-prestamo h2 {
+  scroll-margin-top: 122px;
+}
+.mas-prestamos span {
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .mas-prestamos .secundario {
-  scroll-margin-top: 135px;
   color: #d2c6ff;
   white-space: nowrap;
 }
-.mas-prestamos [aria-expanded='true'] ico {
+.mas-prestamos .reducir ico {
   transform: rotate(180deg);
 }
 @media (max-width: 690px) {

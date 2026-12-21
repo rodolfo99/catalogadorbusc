@@ -56,6 +56,8 @@ export class App implements OnDestroy {
   @ViewChild("dialogo") dialogo?: ElementRef<HTMLDialogElement>;
   private readonly injector = inject(Injector);
   private readonly bandas = viewChildren<ElementRef<HTMLElement>>("banda");
+  private readonly titulosFila =
+    viewChildren<ElementRef<HTMLElement>>("tituloFila");
   readonly secciones: Seccion[] = [
     "Inicio",
     "Explorar",
@@ -83,7 +85,17 @@ export class App implements OnDestroy {
   readonly cambiando = signal(false);
   readonly ficha = signal<Libro | null>(null);
   readonly afines = signal<number[]>([]);
-  readonly todasLasFilas = signal(false);
+  readonly pasoPrestamos = 2;
+  private readonly limitePrestamos = signal(this.pasoPrestamos);
+  readonly filasPrestamo = computed(() => {
+    const filas = this.datos()?.recomendaciones.porPrestamo ?? [];
+    const visibles = filas.slice(0, this.limitePrestamos());
+    return {
+      visibles,
+      total: filas.length,
+      hayMas: visibles.length < filas.length,
+    };
+  });
   private readonly desdePrestamo = signal<PorPrestamo | null>(null);
   private readonly fechaPrestamo = new Intl.DateTimeFormat("es-MX", {
     dateStyle: "long",
@@ -200,10 +212,7 @@ export class App implements OnDestroy {
         ids: busquedas.masBuscados.map((x) => x.libro),
       },
     );
-    const porPrestamo = this.todasLasFilas()
-      ? r.porPrestamo
-      : r.porPrestamo.slice(0, 2);
-    for (const fila of porPrestamo) {
+    for (const fila of this.filasPrestamo().visibles) {
       const origen = this.libro(fila.origen);
       filas.push({
         nombre: "Porque viste «" + origen.titulo + "»",
@@ -317,7 +326,7 @@ export class App implements OnDestroy {
       const pagina = await api<Datos>("/lectores/" + id);
       this.cerrar();
       if (!this.enInicio()) this.ir("Inicio");
-      this.todasLasFilas.set(false);
+      this.limitePrestamos.set(this.pasoPrestamos);
       this.lector.set(id);
       this.datos.set(pagina);
       this.motor.set(pagina.estado);
@@ -358,12 +367,25 @@ export class App implements OnDestroy {
     this.genero.set("Todos");
     window.scrollTo(0, 0);
   }
-  alternarPrestamos(boton: HTMLButtonElement) {
-    this.todasLasFilas.update((v) => !v);
-    if (this.todasLasFilas())
-      afterNextRender(() => boton.scrollIntoView({ block: "start" }), {
-        injector: this.injector,
-      });
+  alternarPrestamos() {
+    const { visibles, total, hayMas } = this.filasPrestamo();
+    if (!hayMas) {
+      this.limitePrestamos.set(this.pasoPrestamos);
+      return;
+    }
+    // El botón se desplaza al final. Retomar la lectura en la primera fila nueva.
+    const primeraNueva = this.filas().length;
+    this.limitePrestamos.set(
+      Math.min(total, visibles.length + this.pasoPrestamos),
+    );
+    afterNextRender(
+      () => {
+        const titulo = this.titulosFila()[primeraNueva]?.nativeElement;
+        titulo?.focus({ preventScroll: true });
+        titulo?.scrollIntoView({ block: "start" });
+      },
+      { injector: this.injector },
+    );
   }
   mostrarFila(f: Fila) {
     this.fila.set(f);
