@@ -1,4 +1,4 @@
-# Lúmina 1.3.0 · Recomendador de libros
+# Lúmina 1.3.1 · Recomendador de libros
 
 Aplicación didáctica en español con 32 libros ficticios, 22 lectores simulados, 143 préstamos y 34 búsquedas de ejemplo. Cuatro perfiles están disponibles en la interfaz. Incluye portadas e ilustraciones originales, fuentes locales y una práctica con los vectores reales del catálogo.
 
@@ -31,15 +31,17 @@ Rodolfo, Sofía y Mateo comienzan con dos consultas de ejemplo cada uno. Los dem
 
 ![Historial del buscador con el límite de diez consultas](guia/historial.jpg)
 
-### Ver más recomendaciones
+### Mostrar más recomendaciones por préstamo
 
-Al final de **Inicio**, las filas **Porque viste…** corresponden a los dos préstamos más recientes que tienen sugerencias. Si hay más, pulsa **Ver más recomendaciones** para desplegar debajo una fila por cada préstamo restante. **Ver menos recomendaciones** vuelve a mostrar solo las dos primeras. Con dos filas o menos, el botón se oculta.
+Al final de **Inicio** se muestran dos filas **Porque viste…**, una por cada préstamo reciente con sugerencias. Pulsa **Mostrar más** para añadir las dos siguientes sin perder las anteriores. La pantalla se sitúa en la primera fila nueva. El contador indica cuántas filas llevas y el botón permanece al final mientras queden más.
+
+Con los cinco préstamos de ejemplo de **Sofía**, verás primero **2 de 5 filas**, después **4 de 5** y finalmente **5 de 5**. En ese punto, **Mostrar menos** vuelve a las dos primeras. Con dos filas o menos, el botón se oculta.
 
 La referencia de cada fila es un préstamo del lector seleccionado, activo o devuelto. Se muestra su fecha. Si pediste dos veces un libro, verás una fila por movimiento con los mismos títulos sugeridos. Al cambiar de perfil se vuelve a la vista inicial. La aplicación no registra visitas a las fichas.
 
 ![Inicio con dos filas por préstamo y el botón de expansión](guia/inicio.jpg)
 
-[Ver las filas adicionales de Rodolfo](guia/mas-recomendaciones.jpg)
+[Ver el paso intermedio de Sofía](guia/mostrar-mas.jpg) · [Ver las filas adicionales de Rodolfo](guia/mas-recomendaciones.jpg)
 
 ## Iniciar y detener Lúmina
 
@@ -57,13 +59,13 @@ Los scripts de parada usan [`docker compose stop`](https://docs.docker.com/refer
 
 **El modo `amd` exige la GPU AMD.** Antes de iniciar la web se genera un vector de prueba y se verifica el uso de la GPU. Si la comprobación falla, el comando devuelve un error. El modo de CPU se elige con `cpu` o ejecutando el script sin argumentos. La GPU acelera la generación de vectores. Spring y PostgreSQL calculan las demás puntuaciones.
 
-### Actualizar desde Lúmina 1.0, 1.1 o 1.2
+### Actualizar desde Lúmina 1.3.0 o una versión anterior
 
-1. Descomprime la versión 1.3.0 en otra carpeta. Si personalizaste `.env`, copia tu archivo a la nueva carpeta.
+1. Descomprime la versión 1.3.1 en otra carpeta. Si personalizaste `.env`, copia tu archivo a la nueva carpeta.
 2. En la nueva carpeta ejecuta el arranque habitual, por ejemplo `bash iniciar.sh amd` o `bash iniciar.sh cpu`. El script reconstruye el cliente y el servidor juntos. Vuelve a cargar la página al terminar.
 3. Comprueba **Mis préstamos**. Con el mismo servidor Docker y proyecto Compose `lumina`, se reutilizan los volúmenes de la biblioteca y del modelo. Al arrancar, Spring crea automáticamente las tablas de búsquedas, sus índices y la vista de totales. Los datos de ejemplo de búsquedas se cargan al inicializar la tabla. Los préstamos se consultan directamente, sin vectorizarlos ni volver a entrenar el modelo.
 
-Las dos versiones comparten el mismo proyecto por defecto. Evita borrar los volúmenes si quieres conservar tu historial. La versión 1.3.0 añade el objeto `busquedas` a la respuesta de la página del lector y conserva `recomendaciones.porPrestamo` de la 1.2.1. Consulta la [guía de integración](guia/LABORATORIO.md) si tienes otro cliente.
+Las versiones comparten el mismo proyecto por defecto. Conserva los volúmenes para mantener tu historial. La versión 1.3.1 mantiene la API y las tablas de la 1.3.0. Angular muestra las filas de `recomendaciones.porPrestamo` por grupos sin volver a consultar al servidor. Consulta la [guía de integración](guia/LABORATORIO.md) si tienes otro cliente.
 
 ### Abrir Lúmina desde otro equipo o celular
 
@@ -163,7 +165,7 @@ El campo `size_vram` debe ser mayor que cero. En la salida de `ollama ps`, la co
 3. Cuando el estado indique **listo**, escribe **machine learning** y pulsa **Por significado**. El modelo busca hasta 12 títulos cercanos, aunque la consulta esté en otro idioma. Compara con **Por palabras**.
 4. Regresa a **Inicio**. Desde el menú del perfil de la barra superior, elige primero **Sofía**, luego **Mateo** y finalmente **Invitado**. En un perfil vacío se ven los títulos más prestados y los más buscados. El botón + guarda un título en Mi lista y no modifica las recomendaciones.
 5. Con Invitado, pide **Atlas de la noche** y compara las dos filas personalizadas. Devuélvelo en **Mis préstamos** y consulta el historial. Si vuelves a pedirlo, aumentará su conteo global y se añadirá otra fila por préstamo. En el perfil de afinidad el título seguirá contando una sola vez. El destacado de la cabecera se mantiene porque es una selección editorial.
-6. Vuelve a Rodolfo. Con los datos iniciales verás **Porque viste «Un mar de estrellas»** y **Porque viste «Bosque adentro»**. Pulsa **Ver más recomendaciones** para añadir las filas de **El umbral del tiempo** y **Python para todos** sin salir de Inicio.
+6. Vuelve a Rodolfo. Con los datos iniciales verás **Porque viste «Un mar de estrellas»** y **Porque viste «Bosque adentro»**. Pulsa **Mostrar más** para añadir las filas de **El umbral del tiempo** y **Python para todos** sin salir de Inicio.
 
 El botón de préstamo registra una operación de prueba. Cada lector puede tener un préstamo activo por título. Se admiten copias digitales simultáneas entre lectores. El catálogo contiene fichas y portadas, sin textos completos, inventario físico, pagos ni vencimientos.
 
@@ -190,7 +192,7 @@ docker compose down
 
 ## Pruebas
 
-El Dockerfile de Spring ejecuta las dieciséis pruebas unitarias de MotorTest. Las verificaciones externas opcionales requieren Python 3, sin paquetes adicionales. Cambia el destino con --url si modificaste el puerto web.
+El Dockerfile de Spring ejecuta las dieciséis pruebas unitarias de MotorTest. El programa `pruebas/verificar.py` requiere Python 3 sin paquetes adicionales. Cambia el destino con `--url` si modificaste el puerto web.
 
 ~~~bash
 python3 pruebas/verificar.py
@@ -217,6 +219,14 @@ python3 pruebas/verificar.py --busqueda
 
 En una base de pruebas con **Invitado** sin búsquedas, `python3 pruebas/verificar.py --limite-busquedas` comprueba el recorte al confirmar la búsqueda número once. Deja diez consultas de prueba y suma una búsqueda al título más popular.
 
+La prueba opcional de interfaz usa Playwright y Chromium con Lúmina en ejecución. En un entorno virtual de Python y con los perfiles de ejemplo, ejecuta estas órdenes. La prueba recorre las filas de Sofía en escritorio y móvil, comprueba el foco y cambia de lector sin modificar los préstamos.
+
+~~~bash
+python3 -m pip install playwright
+python3 -m playwright install chromium
+python3 pruebas/filas.py
+~~~
+
 También puedes [reproducir las recomendaciones con Python y SQL](guia/LABORATORIO.md).
 
 ## Dónde está el código
@@ -240,5 +250,7 @@ También puedes [reproducir las recomendaciones con Python y SQL](guia/LABORATOR
 Este ejemplo independiente trabaja con datos ficticios. No se conecta a SIABUC. Los perfiles son intercambiables y carecen de autenticación. El usuario de base de datos y la clave de demostración son locales. Usa datos sintéticos y evita exponer la demo a Internet. Una instalación con usuarios reales requiere autorización por perfil, minimización del historial y gestión de credenciales y de permisos.
 
 En la versión 1.3.0 se validaron las configuraciones de Compose para CPU, AMD ROCm, Vulkan, NVIDIA y Windows con AMD. Se probaron juntos Angular, Nginx, Spring, PostgreSQL 17 con pgvector y Ollama en CPU, ejecutando los procesos directamente. Se comprobaron las tres selecciones originales con cálculos independientes y se contrastaron las filas por préstamo con la similitud de cada libro. Se probó el cambio de perfil, la expansión y la contracción en escritorio y móvil, y la alternativa TF-IDF sin Ollama. Se verificó el límite de diez consultas al registrar la undécima, al confirmar 32 búsquedas concurrentes y al reiniciar los servicios. Quedan por verificar el arranque con el motor Docker, la ejecución en Windows y la aceleración física por GPU.
+
+En la versión 1.3.1 se probó **Mostrar más** en Chromium con vistas de escritorio y móvil. Se verificaron el orden de las filas, el foco en la primera fila añadida, el último grupo de una sola fila y el reinicio al cambiar de lector. También se comprobó un historial de 13 préstamos con títulos repetidos y la conservación de préstamos, búsquedas y guardados al actualizar una base de prueba de la 1.3.0.
 
 Las portadas y escenas se crearon para este ejemplo. Las licencias de Manrope y DM Serif Display están en guia. Los pesos del modelo se descargan desde Ollama al iniciar. Consulta la documentación de [Ollama en Docker](https://docs.ollama.com/docker), [embeddings](https://docs.ollama.com/capabilities/embeddings), [Qwen3 Embedding](https://ollama.com/library/qwen3-embedding:0.6b) y [pgvector](https://github.com/pgvector/pgvector).

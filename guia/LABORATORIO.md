@@ -72,7 +72,9 @@ Get-Content -Raw -Encoding UTF8 guia/practica.sql | docker compose exec -T db ps
 
 ## 6. Desplegar una fila por préstamo
 
-Elige **Rodolfo**. Con los datos iniciales, observa las dos últimas filas y pulsa **Ver más recomendaciones**. La misma pantalla se amplía con otros dos préstamos. Puedes consultar [la captura del resultado](mas-recomendaciones.jpg).
+Elige **Sofía** con los datos iniciales. En **Inicio**, baja hasta el final de las filas **Porque viste…**. Pulsa **Mostrar más** una vez y comprueba que siguen las dos primeras filas y se añaden otras dos. El contador indica [4 de 5 filas](mostrar-mas.jpg). Vuelve a pulsar **Mostrar más** para ver la quinta. El botón cambia a **Mostrar menos** y permite volver a las dos primeras.
+
+Cambia a **Rodolfo**. Cada perfil comienza con dos filas como máximo. Pulsa **Mostrar más** y compara el orden de los cuatro préstamos con la tabla y [la captura del resultado](mas-recomendaciones.jpg).
 
 | Orden del préstamo | Encabezado | Primera sugerencia con el modelo listo |
 | --- | --- | --- |
@@ -96,7 +98,7 @@ El servidor guarda las diez últimas confirmaciones de cada perfil, incluidas la
 
 Para reproducir la fila personal, usa las referencias distintas de la consulta 4 y omite las nulas. Promedia los vectores de esos títulos como en la sección 2. Ordena por coseno y excluye los títulos de referencia y los que el lector ya pidió. Conserva hasta doce afinidades positivas. Cuando Ollama no está disponible se usa TF-IDF.
 
-## 8. Consultar la API de la versión 1.3.0
+## 8. Consultar la API de la versión 1.3.1
 
 ~~~bash
 curl -s http://127.0.0.1:8088/api/lectores/1/para-ti
@@ -121,7 +123,7 @@ curl -sG http://127.0.0.1:8088/api/buscar --data-urlencode 'q=astronomía' --dat
 
 En los dos POST de búsqueda el cuerpo JSON admite, por ejemplo, `{"texto":"ciencia","semantica":false}`. La vista previa y la ruta GET de búsqueda son de lectura. En la página del lector, el objeto `busquedas` incluye `limite`, `recientes`, `sugerencias`, `metodo` y `masBuscados`. Cada elemento del ranking contiene `libro` y `cantidad`. En el historial, `libro` identifica qué título suma al conteo y `referencia` indica el que se usa para calcular la afinidad personal.
 
-Desde 1.2.1, `recomendaciones.porPrestamo` contiene las filas ya ordenadas. Cada fila lleva el ID del movimiento (`prestamo`), el ID del título prestado (`origen`), la fecha (`inicio`) y una lista `sugerencias` con `libro` y `puntaje`. El botón de Angular despliega las filas restantes sin hacer consultas adicionales. La ruta `/para-ti` conserva el cálculo del perfil personal.
+Desde 1.2.1, `recomendaciones.porPrestamo` contiene las filas ya ordenadas. Cada fila lleva el ID del movimiento (`prestamo`), el ID del título prestado (`origen`), la fecha (`inicio`) y una lista `sugerencias` con `libro` y `puntaje`. En la versión 1.3.1, Angular añade hasta dos filas por pulsación con los datos ya recibidos. La ruta `/para-ti` conserva el cálculo del perfil personal.
 
 Al migrar otro cliente desde la versión 1.1, lee `recomendaciones.paraTi` como una lista de objetos con `libro` y `puntaje`. Ahora `comunidad` y `populares` contienen objetos en lugar de ID sueltos. Cada elemento de `comunidad` incluye `libro`, `vecinos` y `votos`. En `populares`, cada elemento incluye `libro` y `prestamos`. En el mismo bloque se incluyen `metodo` y `titulos`. Cuando el historial está vacío, el método es `sin_historial` y ambas listas personalizadas están vacías. La página ya no incluye `similares`. Consúltalo en la ruta de cada ficha.
 

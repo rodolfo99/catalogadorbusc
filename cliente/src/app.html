@@ -233,7 +233,9 @@
         @for (f of filas(); track f.porPrestamo?.prestamo ?? f.icono) {
           <section class="fila" [class.por-prestamo]="f.porPrestamo">
             <div class="cabecera">
-              <h2><ico [n]="f.icono" />{{ f.nombre }}</h2>
+              <h2 #tituloFila [attr.tabindex]="f.porPrestamo ? -1 : null">
+                <ico [n]="f.icono" />{{ f.nombre }}
+              </h2>
               <div class="controles">
                 @if (!f.porPrestamo) {
                   <button class="enlace" (click)="mostrarFila(f)">Ver todo</button>
@@ -271,24 +273,26 @@
               }
             </div>
           </section>
-          @if (
-            d.recomendaciones.porPrestamo.length > 2 && f.porPrestamo === d.recomendaciones.porPrestamo[1]
-          ) {
-            <div class="mas-prestamos">
-              <button
-                #ampliar
-                class="secundario"
-                [attr.aria-expanded]="todasLasFilas()"
-                (click)="alternarPrestamos(ampliar)"
-              >
-                {{ todasLasFilas() ? "Ver menos recomendaciones" : "Ver más recomendaciones" }}
-                <ico n="abrir" />
-              </button>
-            </div>
-          }
         } @empty {
           <div class="vacio">
             Aún no hay préstamos en la biblioteca. Elige un libro en Explorar para empezar.
+          </div>
+        }
+        @let prestamos = filasPrestamo();
+        @if (prestamos.total > pasoPrestamos) {
+          <div class="mas-prestamos">
+            <span id="avance-prestamos" role="status" aria-atomic="true">
+              {{ prestamos.visibles.length }} de {{ prestamos.total }} filas
+            </span>
+            <button
+              class="secundario"
+              [class.reducir]="!prestamos.hayMas"
+              aria-describedby="avance-prestamos"
+              (click)="alternarPrestamos()"
+            >
+              {{ prestamos.hayMas ? "Mostrar más" : "Mostrar menos" }}
+              <ico n="abrir" />
+            </button>
           </div>
         }
       </div>
@@ -546,9 +550,10 @@
           </p>
           <h3>Porque viste…</h3>
           <p>
-            Cada préstamo da lugar a una fila de libros similares. Empezamos con los dos más recientes. Si hay
-            más, pulsa <b>Ver más recomendaciones</b> para desplegar las demás filas. Incluimos los préstamos
-            devueltos y omitimos de las sugerencias todos los títulos que ya pediste.
+            Empezamos con los dos préstamos más recientes que tienen sugerencias. Cada vez que pulses
+            <b>Mostrar más</b> verás hasta dos filas nuevas. Al llegar al final, <b>Mostrar menos</b>
+            vuelve a las dos primeras. Incluimos los préstamos devueltos y omitimos de las sugerencias los
+            títulos que ya pediste.
           </p>
           <p>Las búsquedas y los guardados dejan intactas las filas basadas en préstamos.</p>
           @if (motor(); as m) {
